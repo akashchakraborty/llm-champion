@@ -1,0 +1,282 @@
+{% extends "base.html" %}
+{% block title %}LLM Champion — Interactive LLM Mastery{% endblock %}
+
+{% block extra_head %}
+<style>
+.hero {
+  padding: 70px 0 50px;
+  border-bottom: 1px solid var(--border);
+  margin-bottom: 52px;
+}
+.hero h1 {
+  font-size: clamp(44px, 7vw, 84px);
+  line-height: 0.98;
+  letter-spacing: -0.045em;
+  margin-bottom: 22px;
+}
+.hero h1 .accent-word {
+  color: var(--accent);
+  font-style: italic;
+  font-weight: 500;
+}
+.hero-meta {
+  display: flex; gap: 20px; flex-wrap: wrap;
+  margin-top: 28px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  color: var(--text-muted);
+}
+.hero-meta span {
+  display: flex; align-items: center; gap: 8px;
+  padding: 5px 12px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+}
+.hero-meta span::before { content: '●'; color: var(--accent); font-size: 8px; }
+
+.chapter-grid {
+  display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr));
+  gap: 18px; margin-top: 28px;
+}
+.chapter-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 26px 28px;
+  text-decoration: none;
+  color: var(--text);
+  display: flex; flex-direction: column;
+  transition: all 0.2s ease;
+  position: relative;
+  overflow: hidden;
+}
+.chapter-card::before {
+  content: '';
+  position: absolute;
+  top: 0; left: 0; right: 0;
+  height: 3px;
+  background: var(--accent);
+  transform: scaleX(0);
+  transform-origin: left;
+  transition: transform 0.25s ease;
+}
+.chapter-card:hover {
+  border-color: var(--border-strong);
+  transform: translateY(-3px);
+  box-shadow: 0 8px 24px rgba(14, 14, 18, 0.08);
+}
+.chapter-card:hover::before { transform: scaleX(1); }
+
+.chapter-num {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px; font-weight: 600;
+  letter-spacing: 0.1em;
+  color: var(--accent);
+  margin-bottom: 14px;
+  display: flex; align-items: center; gap: 10px;
+}
+.chapter-num::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+.chapter-title {
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: 22px;
+  font-weight: 600;
+  line-height: 1.15;
+  margin-bottom: 12px;
+  letter-spacing: -0.02em;
+}
+.chapter-desc {
+  font-size: 13.5px;
+  color: var(--text-muted);
+  line-height: 1.6;
+  margin-bottom: 16px;
+  flex: 1;
+}
+.chapter-tags { display: flex; gap: 6px; flex-wrap: wrap; }
+
+.section-header {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 600;
+  letter-spacing: 0.12em;
+  text-transform: uppercase;
+  color: var(--accent);
+  margin: 64px 0 6px;
+  display: flex; align-items: center; gap: 14px;
+}
+.section-header::after { content: ''; flex: 1; height: 1px; background: var(--border); }
+
+.how-to {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 28px 32px;
+  margin-top: 28px;
+}
+.how-to h3 { margin-top: 0; font-size: 22px; }
+.how-to-grid {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+  gap: 22px; margin-top: 18px;
+}
+.how-to-item {
+  font-size: 13.5px;
+  color: var(--text-muted);
+  line-height: 1.6;
+  padding-left: 14px;
+  border-left: 2px solid var(--accent);
+}
+.how-to-item strong {
+  display: block;
+  color: var(--text);
+  margin-bottom: 5px;
+  font-weight: 600;
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: 14.5px;
+}
+
+.ext-resources {
+  display: grid; grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px; margin-top: 18px;
+}
+.ext-link {
+  display: block; padding: 16px 18px;
+  background: var(--bg-card); border: 1px solid var(--border);
+  border-radius: var(--radius);
+  text-decoration: none; color: var(--text);
+  transition: all 0.18s;
+}
+.ext-link:hover {
+  background: var(--bg-elev);
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}
+.ext-link-name {
+  font-family: 'Fraunces', Georgia, serif;
+  font-weight: 600; font-size: 15px;
+  margin-bottom: 4px;
+  display: flex; justify-content: space-between; align-items: center;
+  letter-spacing: -0.01em;
+}
+.ext-link-name::after { content: '→'; color: var(--accent); font-size: 17px; }
+.ext-link-desc { font-size: 12.5px; color: var(--text-muted); line-height: 1.55; }
+
+.whats-new {
+  background: linear-gradient(135deg, var(--accent-soft), var(--amber-soft));
+  border-radius: var(--radius-lg);
+  padding: 28px 32px;
+  margin-bottom: 40px;
+  border: 1px solid var(--accent);
+}
+.whats-new-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px; font-weight: 600;
+  letter-spacing: 0.12em; text-transform: uppercase;
+  color: var(--accent-deep);
+  margin-bottom: 8px;
+}
+.whats-new h2 {
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: 22px;
+  font-weight: 600;
+  margin: 0 0 8px;
+  color: var(--text);
+  letter-spacing: -0.02em;
+}
+.whats-new p {
+  margin: 0; color: var(--text);
+  font-size: 14.5px; line-height: 1.6;
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page">
+
+  <div class="hero">
+    <div class="eyebrow">Interactive LLM learning hub · v2</div>
+    <h1>Master LLMs<br>from <span class="accent-word">first principles</span>.</h1>
+    <p class="lede">Every concept, every matrix, every step of the forward pass — with <strong>editable inputs</strong>, <strong>live visualizers</strong>, and <strong>runnable Python code</strong> that executes in your browser. Type numbers, drag sliders, watch the math update in real time.</p>
+    <div class="hero-meta">
+      <span>9 chapters</span>
+      <span>Live Python (Pyodide)</span>
+      <span>Editable matrices</span>
+      <span>Interactive visualizers</span>
+    </div>
+  </div>
+
+  <div class="whats-new">
+    <div class="whats-new-label">What's new in v2</div>
+    <h2>Every chapter is now interactive.</h2>
+    <p>Edit the input matrix, watch Q, K, V and attention weights recompute. Adjust temperature, see probability bars redraw. Run real NumPy code in the browser — no installs, no servers. Click anywhere, edit anything, break it and reset.</p>
+  </div>
+
+  {% for part_name, chapters in parts.items() %}
+    <div class="section-header">{{ part_name }}</div>
+    <div class="chapter-grid">
+      {% for c in chapters %}
+        <a href="{{ url_for('chapter', slug=c.slug) }}" class="chapter-card">
+          <div class="chapter-num">Chapter {{ c.num }}</div>
+          <div class="chapter-title">{{ c.title }}</div>
+          <div class="chapter-desc">{{ c.desc }}</div>
+          <div class="chapter-tags"><span class="pill accent">{{ c.tag }}</span></div>
+        </a>
+      {% endfor %}
+    </div>
+  {% endfor %}
+
+  <div class="section-header">How to use this hub</div>
+  <div class="how-to">
+    <h3>Learn like a champion</h3>
+    <p>LLMs aren't magic — they're linear algebra with good PR. Mastery comes from seeing the math in motion. Here's how to get the most from this hub:</p>
+    <div class="how-to-grid">
+      <div class="how-to-item">
+        <strong>Read in order the first time</strong>
+        Each chapter builds on the last. Start with tokenization, don't skip ahead.
+      </div>
+      <div class="how-to-item">
+        <strong>Edit the inputs</strong>
+        Change numbers in the matrices. The outputs recompute instantly — poke at everything.
+      </div>
+      <div class="how-to-item">
+        <strong>Run the Python code</strong>
+        Every chapter has runnable NumPy code. Edit it, break it, print intermediate tensors.
+      </div>
+      <div class="how-to-item">
+        <strong>Build from scratch at the end</strong>
+        Karpathy's "Let's build GPT" video is the capstone. Do it yourself.
+      </div>
+    </div>
+  </div>
+
+  <div class="section-header">External companions</div>
+  <p style="font-size: 14.5px; margin-top: 8px;">This hub gets you fluent. These take you further:</p>
+  <div class="ext-resources">
+    <a href="https://bbycroft.net/llm" target="_blank" class="ext-link">
+      <div class="ext-link-name">Bycroft's 3D LLM Visualizer</div>
+      <div class="ext-link-desc">Walk through a real GPT forward pass in 3D. Best for spatial intuition of tensor shapes.</div>
+    </a>
+    <a href="https://poloclub.github.io/transformer-explainer/" target="_blank" class="ext-link">
+      <div class="ext-link-name">Transformer Explainer</div>
+      <div class="ext-link-desc">Live GPT-2 running in your browser with real attention weights you can poke.</div>
+    </a>
+    <a href="https://www.3blue1brown.com/topics/neural-networks" target="_blank" class="ext-link">
+      <div class="ext-link-name">3Blue1Brown — Neural Networks</div>
+      <div class="ext-link-desc">The gold standard for mathematical intuition. Watch the full transformer series.</div>
+    </a>
+    <a href="https://www.youtube.com/watch?v=kCc8FmEb1nY" target="_blank" class="ext-link">
+      <div class="ext-link-name">Karpathy — Let's build GPT</div>
+      <div class="ext-link-desc">Build a working GPT from scratch in 2 hours of Python. The single best LLM tutorial ever made.</div>
+    </a>
+    <a href="https://jalammar.github.io/illustrated-transformer/" target="_blank" class="ext-link">
+      <div class="ext-link-name">Jay Alammar — Illustrated Transformer</div>
+      <div class="ext-link-desc">The canonical written walkthrough. Matrix operations illustrated step by step.</div>
+    </a>
+    <a href="https://arxiv.org/abs/1706.03762" target="_blank" class="ext-link">
+      <div class="ext-link-name">Attention is All You Need</div>
+      <div class="ext-link-desc">The 2017 paper that started it all. Short, readable, and worth the investment.</div>
+    </a>
+  </div>
+
+</div>
+{% endblock %}

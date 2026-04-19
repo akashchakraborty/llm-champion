@@ -1,0 +1,64 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>{% block title %}LLM Champion{% endblock %}</title>
+<link rel="stylesheet" href="{{ url_for('static', filename='css/style.css') }}">
+{% block extra_head %}{% endblock %}
+</head>
+<body>
+
+{% include "_ghibli.html" %}
+
+<nav class="navbar">
+  <a href="{{ url_for('index') }}" class="nav-brand">
+    <span class="nav-brand-mark">LLM</span>
+    Champion
+  </a>
+  <div class="nav-links">
+    <a href="{{ url_for('index') }}" class="nav-link {% if not current_slug %}active{% endif %}">Home</a>
+    {% for c in all_chapters %}
+      <a href="{{ url_for('chapter', slug=c.slug) }}"
+         class="nav-link {% if current_slug == c.slug %}active{% endif %}">{{ c.num }}</a>
+    {% endfor %}
+  </div>
+</nav>
+
+{% block content %}{% endblock %}
+
+{% if prev_chapter or next_chapter %}
+<div class="page" style="padding-top: 0; margin-top: -60px;">
+  <div class="chapter-nav">
+    {% if prev_chapter %}
+      <a href="{{ url_for('chapter', slug=prev_chapter.slug) }}">
+        <div class="chapter-nav-label">← Prev</div>
+        <div class="chapter-nav-title">{{ prev_chapter.num }} · {{ prev_chapter.short_title }}</div>
+      </a>
+    {% else %}
+      <a href="{{ url_for('index') }}">
+        <div class="chapter-nav-label">← Back</div>
+        <div class="chapter-nav-title">Index</div>
+      </a>
+    {% endif %}
+
+    {% if next_chapter %}
+      <a href="{{ url_for('chapter', slug=next_chapter.slug) }}" class="next">
+        <div class="chapter-nav-label">Next →</div>
+        <div class="chapter-nav-title">{{ next_chapter.num }} · {{ next_chapter.short_title }}</div>
+      </a>
+    {% else %}
+      <a href="{{ url_for('index') }}" class="next">
+        <div class="chapter-nav-label">Complete →</div>
+        <div class="chapter-nav-title">Back to Index</div>
+      </a>
+    {% endif %}
+  </div>
+</div>
+{% endif %}
+
+<script src="{{ url_for('static', filename='js/pyodide-runner.js') }}"></script>
+<script src="{{ url_for('static', filename='js/pets.js') }}"></script>
+{% block extra_scripts %}{% endblock %}
+</body>
+</html>

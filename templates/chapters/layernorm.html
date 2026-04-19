@@ -1,0 +1,384 @@
+{% extends "base.html" %}
+{% block title %}Ch 06 — Layer Norm & Residuals | LLM Champion{% endblock %}
+
+{% block extra_head %}
+<style>
+.ln-demo {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  margin: 24px 0;
+}
+.ln-vector {
+  display: flex; gap: 6px; align-items: center;
+  margin: 16px 0;
+  flex-wrap: wrap;
+}
+.ln-bar {
+  width: 38px;
+  background: var(--accent);
+  border-radius: 4px;
+  position: relative;
+  transition: all 0.3s ease;
+  display: flex; align-items: flex-end; justify-content: center;
+  min-height: 4px;
+}
+.ln-bar-value {
+  position: absolute;
+  top: -20px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  color: var(--text-muted);
+}
+.ln-bar.neg { background: var(--blue); }
+.ln-container {
+  height: 160px;
+  display: flex; align-items: center;
+  gap: 6px; padding: 30px 12px 30px;
+  background: var(--bg-elev);
+  border-radius: var(--radius-sm);
+  position: relative;
+}
+.ln-zero-line {
+  position: absolute;
+  left: 12px; right: 12px;
+  top: 50%;
+  border-top: 1px dashed var(--border-strong);
+  pointer-events: none;
+}
+.ln-stats-row {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px;
+  margin-top: 14px;
+}
+.ln-stat {
+  padding: 10px 14px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.ln-stat-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  margin-bottom: 3px;
+}
+.ln-stat-val {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 16px;
+  font-weight: 600;
+  color: var(--text);
+}
+.residual-flow {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 22px;
+  margin: 22px 0;
+  display: flex; flex-direction: column; gap: 10px;
+  align-items: center;
+}
+.residual-step {
+  display: flex; align-items: center; gap: 14px;
+  padding: 10px 18px;
+  background: var(--bg-elev);
+  border-radius: var(--radius-sm);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+}
+.residual-arrow {
+  color: var(--accent);
+  font-size: 18px;
+  font-family: 'JetBrains Mono', monospace;
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page">
+
+  <div class="eyebrow">Chapter 06 — Part I: The forward pass</div>
+  <h1>Layer Norm<br><span style="color: var(--accent); font-style: italic; font-weight: 500;">& Residuals</span></h1>
+  <p class="lede">We've covered attention and the MLP — but stacking 96 of those layers would fail without two pieces of plumbing: <strong>residual connections</strong> (skip paths) and <strong>layer normalisation</strong> (rescaling activations). These make deep transformers trainable.</p>
+
+  <h2>1. Residual connections — the simple magic trick</h2>
+  <p>The idea is almost embarrassingly simple: after a layer transforms its input, <em>add the original input back</em>.</p>
+
+  <div class="formula-centered">
+    output = <em>x</em> + Layer(<em>x</em>)
+  </div>
+
+  <p>That plus sign is a <strong>residual connection</strong>. It was introduced in ResNet (2015) and became foundational to transformers.</p>
+
+  <h3>Why residuals matter</h3>
+  <ul>
+    <li><strong>Gradient flow.</strong> Without residuals, gradients travel through every layer during backprop. After 96 multiplications, they explode or vanish. Residuals give gradients a "highway" to flow backwards unchanged.</li>
+    <li><strong>The residual stream.</strong> Think of the input embedding as a <em>stream</em> each layer reads from and writes to. Later layers can "access" information from the embedding directly.</li>
+    <li><strong>Easy-to-learn identity.</strong> If a layer produces 0, the residual passes x through unchanged. Layers only need to learn <em>deviations from identity</em>.</li>
+  </ul>
+
+  <div class="callout">
+    <strong>The residual stream metaphor:</strong> Imagine x as a running dict of information. Attention layers <em>read</em> specific info and <em>write</em> new info to it. MLPs read and write too. Every layer additively contributes to this shared stream. This mental model, popularised by Anthropic's interpretability work, is the most accurate way to think about what a transformer does.
+  </div>
+
+  <h2>2. Layer normalisation</h2>
+  <p>Each time a layer writes to the residual stream, values could grow larger and larger. Without control, activations eventually blow up to infinity or vanish to zero. Layer norm prevents this by <em>rescaling</em> each token's vector to have mean 0 and variance 1.</p>
+
+  <div class="math">
+    <div class="math-label">Layer norm formula (applied per-token)</div>
+    μ = mean(x),&nbsp;&nbsp;&nbsp; σ² = variance(x)<br>
+    <br>
+    LayerNorm(x) = γ · (x − μ) / √(σ² + ε) + β
+    <div class="note">γ and β are learned per-dimension parameters. ε is a small constant for numerical stability.</div>
+  </div>
+
+  <h2>Interactive: see LayerNorm in action <span class="badge live">Live</span></h2>
+  <p>Edit the input values. Watch the normalised values: mean shifts to 0, variance shifts to 1. Try extreme values — 100, -50 — and see how normalisation brings them back to a stable range.</p>
+
+  <div class="ln-demo">
+    <h4 style="margin-top: 0;">Input vector x</h4>
+    <div class="matrix-container" id="ln-input-container">
+      <div class="matrix-block input">
+        <div class="matrix-table" id="ln-input" style="grid-template-columns: repeat(6, auto);"></div>
+      </div>
+    </div>
+
+    <div class="ln-container" id="ln-input-viz">
+      <div class="ln-zero-line"></div>
+    </div>
+
+    <div class="ln-stats-row">
+      <div class="ln-stat">
+        <div class="ln-stat-label">Mean (μ)</div>
+        <div class="ln-stat-val" id="ln-mean">0.00</div>
+      </div>
+      <div class="ln-stat">
+        <div class="ln-stat-label">Variance (σ²)</div>
+        <div class="ln-stat-val" id="ln-var">0.00</div>
+      </div>
+      <div class="ln-stat">
+        <div class="ln-stat-label">Std (σ)</div>
+        <div class="ln-stat-val" id="ln-std">0.00</div>
+      </div>
+    </div>
+
+    <h4>After LayerNorm (γ=1, β=0)</h4>
+    <div class="ln-container" id="ln-output-viz">
+      <div class="ln-zero-line"></div>
+    </div>
+
+    <div class="ln-stats-row">
+      <div class="ln-stat">
+        <div class="ln-stat-label">New mean</div>
+        <div class="ln-stat-val" id="ln-out-mean">0.00</div>
+      </div>
+      <div class="ln-stat">
+        <div class="ln-stat-label">New variance</div>
+        <div class="ln-stat-val" id="ln-out-var">1.00</div>
+      </div>
+      <div class="ln-stat">
+        <div class="ln-stat-label">Range</div>
+        <div class="ln-stat-val" id="ln-range">—</div>
+      </div>
+    </div>
+  </div>
+
+  <h2>3. Pre-norm vs Post-norm</h2>
+  <p>The original Transformer paper put LayerNorm <em>after</em> the residual add (post-norm). Modern transformers put it <em>before</em> the layer (pre-norm). Both work, but pre-norm trains much more stably.</p>
+
+  <div class="two-col">
+    <div>
+      <h4>Post-norm (original)</h4>
+      <div class="math" style="font-size: 12px;">
+        y = LayerNorm(x + Attn(x))<br>
+        y = LayerNorm(y + MLP(y))
+      </div>
+      <p style="font-size: 13px;">Used in original Transformer and BERT. Harder to train deep models.</p>
+    </div>
+    <div>
+      <h4>Pre-norm (modern)</h4>
+      <div class="math" style="font-size: 12px;">
+        y = x + Attn(LayerNorm(x))<br>
+        y = y + MLP(LayerNorm(y))
+      </div>
+      <p style="font-size: 13px;">Used by GPT-2, GPT-3, Llama, PaLM. Trains more stably.</p>
+    </div>
+  </div>
+
+  <h2>4. RMSNorm — the modern simplification</h2>
+  <p>Llama and many recent models use <strong>RMSNorm</strong> — LayerNorm without the mean-centring step.</p>
+  <div class="math">
+    <div class="math-label">RMSNorm formula</div>
+    RMSNorm(x) = γ · x / RMS(x)&nbsp;&nbsp; where RMS(x) = √(mean(x²))
+    <div class="note">No μ subtraction, no β shift. Just divide by root-mean-square and scale by γ. Faster, fewer parameters.</div>
+  </div>
+
+  <h2>5. The full transformer block</h2>
+
+  <div class="residual-flow">
+    <div class="residual-step">x</div>
+    <div class="residual-arrow">↓</div>
+    <div class="residual-step">x = x + Attn(LayerNorm(x))</div>
+    <div class="residual-arrow">↓</div>
+    <div class="residual-step">x = x + MLP(LayerNorm(x))</div>
+    <div class="residual-arrow">↓</div>
+    <div class="residual-step" style="background: var(--accent-soft); border: 1px solid var(--accent);">
+      return x &nbsp; <span style="color: var(--text-muted);">(one transformer block)</span>
+    </div>
+  </div>
+
+  <h2>Runnable: LayerNorm & a complete block <span class="badge">Live</span></h2>
+
+  <div class="pyodide-loading" id="py-status">Python runtime: not loaded yet</div>
+
+  <div class="code-block" data-runnable>
+    <div class="code-block-header">
+      <span class="lang">Python · NumPy</span>
+      <span class="actions">
+        <button class="code-btn" data-action="reset">Reset</button>
+        <button class="code-btn" data-action="copy">Copy</button>
+        <button class="code-btn primary" data-action="run">Run ▶</button>
+      </span>
+    </div>
+    <div class="code-editable" contenteditable="true" spellcheck="false">import numpy as np
+
+def layer_norm(x, gamma=None, beta=None, eps=1e-5):
+    # x: [..., d_model]
+    mean = x.mean(axis=-1, keepdims=True)
+    var = x.var(axis=-1, keepdims=True)
+    x_norm = (x - mean) / np.sqrt(var + eps)
+    if gamma is None: gamma = np.ones(x.shape[-1])
+    if beta is None: beta = np.zeros(x.shape[-1])
+    return gamma * x_norm + beta
+
+# Test vector with very different scale
+x = np.array([2.0, 4.0, 6.0, 8.0, 100.0, -50.0])
+print(f"Input:       {x}")
+print(f"  mean: {x.mean():.2f}, std: {x.std():.2f}\n")
+
+y = layer_norm(x)
+print(f"Normalised:  {np.round(y, 3)}")
+print(f"  mean: {y.mean():.6f} (should be ~0)")
+print(f"  std:  {y.std():.4f}  (should be ~1)")
+
+# RMSNorm — the simpler alternative
+def rms_norm(x, eps=1e-5):
+    rms = np.sqrt((x ** 2).mean(axis=-1, keepdims=True) + eps)
+    return x / rms
+
+print(f"\nRMSNorm:     {np.round(rms_norm(x), 3)}")
+print(f"  (note: doesn't center to 0, just scales)")
+
+# Full pre-norm transformer block (sketch)
+def transformer_block(x):
+    # Attention sub-layer
+    x = x + simple_attn(layer_norm(x))
+    # MLP sub-layer
+    x = x + simple_mlp(layer_norm(x))
+    return x
+
+def simple_attn(x): return x * 0.1    # placeholder
+def simple_mlp(x):  return x * 0.1    # placeholder
+
+y = transformer_block(np.random.randn(4, 8))
+print(f"\nTransformer block output shape: {y.shape}")</div>
+    <div class="code-output-label">Output</div>
+    <pre class="code-output"></pre>
+  </div>
+
+  <h2>Key takeaways</h2>
+  <ul>
+    <li><strong>Residual connections</strong> add x back after each layer — enabling deep networks</li>
+    <li>Think of x as the <strong>residual stream</strong> that each layer reads from and writes to</li>
+    <li><strong>LayerNorm</strong> standardises each token's vector to mean 0, variance 1</li>
+    <li><strong>Pre-norm</strong> (LN before layer) trains more stably than post-norm</li>
+    <li><strong>RMSNorm</strong> is a simpler, faster variant used by Llama</li>
+    <li>Transformer block: <strong>LN → Attn → +x → LN → MLP → +x</strong></li>
+  </ul>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+const INITIAL = [2.0, 4.0, 6.0, 8.0, 10.0, 12.0];
+let x = INITIAL.slice();
+
+function renderInputs() {
+  const el = document.getElementById('ln-input');
+  el.innerHTML = '';
+  x.forEach((val, i) => {
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.step = '0.5';
+    input.className = 'matrix-cell-input';
+    input.value = val.toFixed(1);
+    input.addEventListener('input', (e) => {
+      const v = parseFloat(e.target.value);
+      if (!isNaN(v)) { x[i] = v; recompute(); }
+    });
+    el.appendChild(input);
+  });
+}
+
+function renderBars(containerId, vals, maxAbsOverride=null) {
+  const el = document.getElementById(containerId);
+  // Keep the zero line
+  const zeroLine = el.querySelector('.ln-zero-line');
+  el.innerHTML = '';
+  el.appendChild(zeroLine);
+
+  const maxAbs = maxAbsOverride || Math.max(...vals.map(v => Math.abs(v)), 0.1);
+  const maxHeight = 55;  // half of container minus padding
+
+  vals.forEach(v => {
+    const bar = document.createElement('div');
+    bar.className = 'ln-bar' + (v < 0 ? ' neg' : '');
+    const h = Math.max(2, Math.abs(v) / maxAbs * maxHeight);
+    bar.style.height = h + 'px';
+    if (v >= 0) {
+      bar.style.marginTop = (maxHeight - h) + 'px';
+      bar.style.marginBottom = maxHeight + 'px';
+    } else {
+      bar.style.marginTop = maxHeight + 'px';
+      bar.style.marginBottom = (maxHeight - h) + 'px';
+    }
+    const label = document.createElement('span');
+    label.className = 'ln-bar-value';
+    label.textContent = v.toFixed(2);
+    bar.appendChild(label);
+    el.appendChild(bar);
+  });
+}
+
+function recompute() {
+  const mean = x.reduce((a,b) => a+b, 0) / x.length;
+  const variance = x.reduce((acc, v) => acc + (v - mean)**2, 0) / x.length;
+  const std = Math.sqrt(variance);
+
+  document.getElementById('ln-mean').textContent = mean.toFixed(2);
+  document.getElementById('ln-var').textContent = variance.toFixed(2);
+  document.getElementById('ln-std').textContent = std.toFixed(2);
+
+  renderBars('ln-input-viz', x);
+
+  const normalized = x.map(v => (v - mean) / Math.sqrt(variance + 1e-5));
+  const newMean = normalized.reduce((a,b)=>a+b,0) / normalized.length;
+  const newVar = normalized.reduce((acc, v) => acc + (v - newMean)**2, 0) / normalized.length;
+  const min = Math.min(...normalized), max = Math.max(...normalized);
+
+  document.getElementById('ln-out-mean').textContent = Math.abs(newMean) < 1e-6 ? '0.00' : newMean.toFixed(4);
+  document.getElementById('ln-out-var').textContent = newVar.toFixed(2);
+  document.getElementById('ln-range').textContent = `[${min.toFixed(2)}, ${max.toFixed(2)}]`;
+
+  renderBars('ln-output-viz', normalized, 3);
+}
+
+renderInputs();
+recompute();
+</script>
+{% endblock %}

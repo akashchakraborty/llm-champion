@@ -1,0 +1,10 @@
+{% extends "base.html" %}
+{% block title %}Not Found — LLM Champion{% endblock %}
+{% block content %}
+<div class="page">
+  <div class="eyebrow">404</div>
+  <h1>Chapter not found.</h1>
+  <p class="lede">That chapter slug doesn't exist. Head back to the index and pick one from the grid.</p>
+  <p><a href="{{ url_for('index') }}" style="color: var(--accent); text-decoration: none; font-weight: 600;">← Return to the index</a></p>
+</div>
+{% endblock %}

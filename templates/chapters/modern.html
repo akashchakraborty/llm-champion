@@ -1,0 +1,477 @@
+{% extends "base.html" %}
+{% block title %}Ch 09 — Modern: RoPE, GQA, MoE | LLM Champion{% endblock %}
+
+{% block extra_head %}
+<style>
+.rope-demo {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  margin: 24px 0;
+}
+#rope-canvas {
+  display: block;
+  margin: 0 auto;
+  background: var(--bg-elev);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  max-width: 100%;
+}
+
+.gqa-viz {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 22px;
+  margin: 20px 0;
+}
+.gqa-heads-grid {
+  display: flex; gap: 8px; flex-wrap: wrap;
+  margin-top: 14px;
+}
+.gqa-q-head {
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  min-width: 60px;
+  text-align: center;
+  background: var(--accent-soft);
+  color: var(--accent-deep);
+  border: 2px solid transparent;
+  transition: border-color 0.2s;
+}
+.gqa-q-head.grouped-0 { border-color: var(--accent); }
+.gqa-q-head.grouped-1 { border-color: var(--blue); }
+.gqa-q-head.grouped-2 { border-color: var(--green); }
+.gqa-q-head.grouped-3 { border-color: var(--amber); }
+.gqa-kv-grid {
+  display: flex; gap: 8px; flex-wrap: wrap;
+  margin-top: 8px;
+}
+.gqa-kv-head {
+  padding: 10px 12px;
+  border-radius: 6px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 500;
+  min-width: 60px;
+  text-align: center;
+}
+.gqa-kv-head.c0 { background: var(--accent); color: #fff; }
+.gqa-kv-head.c1 { background: var(--blue);   color: #fff; }
+.gqa-kv-head.c2 { background: var(--green);  color: #fff; }
+.gqa-kv-head.c3 { background: var(--amber);  color: #fff; }
+
+.topic-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 24px 28px;
+  margin: 24px 0;
+  border-left: 4px solid var(--accent);
+}
+.topic-card h3 {
+  margin-top: 0;
+  display: flex; align-items: baseline; gap: 10px;
+  flex-wrap: wrap;
+}
+.topic-card h3 small {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11px;
+  font-weight: 400;
+  color: var(--text-muted);
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+}
+.topic-card.blue   { border-left-color: var(--blue); }
+.topic-card.green  { border-left-color: var(--green); }
+.topic-card.purple { border-left-color: var(--purple); }
+.topic-card.amber  { border-left-color: var(--amber); }
+.topic-card.pink   { border-left-color: var(--pink); }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page">
+
+  <div class="eyebrow">Chapter 09 — Part III: Modern additions</div>
+  <h1>RoPE, GQA,<br><span style="color: var(--accent); font-style: italic; font-weight: 500;">MoE & more</span></h1>
+  <p class="lede">The original 2017 Transformer works. But the state-of-the-art — Llama-3, Claude, Mistral, Qwen — have collectively made half a dozen upgrades, each solving a specific bottleneck. This chapter covers the architectural changes that define modern LLMs.</p>
+
+  <h2>1. RoPE — Rotary Positional Embeddings</h2>
+  <p>Remember Chapter 2's sinusoidal positional encoding, added to embeddings at the input? RoPE replaces that entirely. Instead of adding a position vector once at the input, RoPE <strong>rotates</strong> pairs of dimensions in Q and K by an angle proportional to position — applied <em>every layer</em>, <em>inside attention</em>.</p>
+
+  <div class="callout">
+    <strong>The key insight:</strong> Rotate Q by angle θ<sub>pos=i</sub>, rotate K by angle θ<sub>pos=j</sub>. Their dot product then naturally depends only on the <em>difference</em> (i−j) — not on absolute positions. The model learns relative-position relationships for free.
+  </div>
+
+  <h2>Interactive: RoPE rotation <span class="badge live">Live</span></h2>
+  <p>Watch a 2D vector rotate as position increases. Drag the <strong>position</strong> slider — the vector sweeps through different angles. Then slide the <strong>dimension index</strong> — higher dims rotate much more slowly (encoding coarser position). This is why RoPE captures both fine and coarse positional structure.</p>
+
+  <div class="rope-demo">
+    <div class="control-row">
+      <div class="control-label">Position (m)</div>
+      <input type="range" id="rope-pos" min="0" max="32" step="1" value="0">
+      <div class="control-value" id="rope-pos-val">0</div>
+    </div>
+    <div class="control-row">
+      <div class="control-label">Dim pair (i)</div>
+      <input type="range" id="rope-dim" min="0" max="10" step="1" value="0">
+      <div class="control-value" id="rope-dim-val">0</div>
+    </div>
+
+    <canvas id="rope-canvas" width="520" height="320"></canvas>
+
+    <div class="epoch-readout" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 10px; margin-top: 14px;">
+      <div class="dim-stat">
+        <div class="dim-stat-label">Angle (rad)</div>
+        <div class="dim-stat-val" id="rope-angle">0.00</div>
+      </div>
+      <div class="dim-stat">
+        <div class="dim-stat-label">Frequency</div>
+        <div class="dim-stat-val" id="rope-freq">1.000</div>
+      </div>
+      <div class="dim-stat">
+        <div class="dim-stat-label">Wavelength</div>
+        <div class="dim-stat-val" id="rope-wavelength">6.28</div>
+      </div>
+    </div>
+
+    <p style="font-size: 12.5px; color: var(--text-muted); margin-top: 14px;">
+      Each pair of dimensions rotates at its own frequency. Low dim indices rotate fast (wavelength ~ 2π), high indices rotate slowly (wavelength grows exponentially with dim).
+    </p>
+  </div>
+
+  <div class="math">
+    <div class="math-label">RoPE rotation for dim pair (2i, 2i+1) at position m</div>
+    (q'<sub>2i</sub>, q'<sub>2i+1</sub>) = R<sub>θ</sub>(q<sub>2i</sub>, q<sub>2i+1</sub>) &nbsp; where θ = m · 10000<sup>−2i/d</sup>
+    <div class="note">Same for K. After rotation, ⟨q<sub>m</sub>, k<sub>n</sub>⟩ depends only on (m − n), not on m or n individually.</div>
+  </div>
+
+  <p><strong>Used by:</strong> Llama, Mistral, Qwen, PaLM, and most post-2022 open LLMs. Extensions like YaRN and LongRoPE extend context length to millions of tokens.</p>
+
+  <h2>2. Grouped-Query Attention (GQA)</h2>
+  <p>Multi-head attention is expensive at inference because you must cache all the K and V tensors for every past token (the "KV cache") — and that cache grows with every new token. GQA reduces the cache by having <strong>multiple Q heads share the same K and V</strong>.</p>
+
+  <div class="gqa-viz">
+    <div class="control-row">
+      <div class="control-label">Grouping factor</div>
+      <input type="range" id="gqa-slider" min="1" max="8" step="1" value="2">
+      <div class="control-value" id="gqa-val">2</div>
+    </div>
+
+    <p style="font-size: 13px; color: var(--text-muted); margin-top: 14px; margin-bottom: 4px;"><strong>8 Query heads</strong></p>
+    <div class="gqa-heads-grid" id="gqa-q-heads"></div>
+
+    <p style="font-size: 13px; color: var(--text-muted); margin-top: 14px; margin-bottom: 4px;"><strong>K/V heads</strong> (shared across Q heads in each group)</p>
+    <div class="gqa-kv-grid" id="gqa-kv-heads"></div>
+
+    <div class="epoch-readout" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 10px; margin-top: 14px;">
+      <div class="dim-stat">
+        <div class="dim-stat-label">Q heads</div>
+        <div class="dim-stat-val">8</div>
+      </div>
+      <div class="dim-stat">
+        <div class="dim-stat-label">KV heads</div>
+        <div class="dim-stat-val" id="gqa-kv-count">4</div>
+      </div>
+      <div class="dim-stat">
+        <div class="dim-stat-label">KV cache savings</div>
+        <div class="dim-stat-val" id="gqa-savings">2×</div>
+      </div>
+    </div>
+  </div>
+
+  <div class="two-col">
+    <div>
+      <h4>MHA (original)</h4>
+      <p style="font-size: 13.5px;">Every Q head has its own K and V. Maximum quality, maximum memory.</p>
+    </div>
+    <div>
+      <h4>MQA (extreme)</h4>
+      <p style="font-size: 13.5px;">All Q heads share a single K and V. Tiny cache, quality drops noticeably.</p>
+    </div>
+  </div>
+  <p><strong>GQA</strong> is the sweet spot. Llama-2 70B uses 8 KV heads for 64 Q heads — 8× cache reduction with barely any quality loss.</p>
+
+  <h2>3. SwiGLU — the new FFN</h2>
+  <div class="topic-card blue">
+    <h3>SwiGLU activation <small>replacement for GELU</small></h3>
+    <p>Modern LLMs swap the MLP's two-layer GELU for a gated variant:</p>
+    <div class="formula-inline">
+      FFN(x) = W<sub>2</sub>(SiLU(W<sub>1</sub>x) ⊙ W<sub>3</sub>x)
+    </div>
+    <p>Three matrices instead of two, gated element-wise (the ⊙). Adds ~50% more FFN parameters but improves quality per parameter. Used by Llama, Mistral, Qwen.</p>
+  </div>
+
+  <h2>4. Mixture of Experts (MoE)</h2>
+  <div class="topic-card purple">
+    <h3>MoE <small>sparse activation</small></h3>
+    <p>Instead of one big MLP, have <em>many</em> smaller MLPs ("experts") and a lightweight <strong>router</strong> that picks only k of them per token. Total parameters are enormous; active parameters per forward pass are small.</p>
+    <p><strong>Mixtral 8x7B</strong>: 46B total params, ~13B active. Mixtral 8x22B: 141B total, ~39B active. Quality of a 39B dense model at the cost of running a 13B dense model.</p>
+  </div>
+
+  <h2>5. FlashAttention</h2>
+  <div class="topic-card green">
+    <h3>FlashAttention <small>algorithmic speedup</small></h3>
+    <p>Standard attention materialises the full N×N attention matrix in GPU memory. For long sequences that's huge and slow. FlashAttention uses <strong>tiling + online softmax</strong> to compute attention without ever materialising the full matrix. Same math, 2-4× faster, <strong>sub-quadratic</strong> memory.</p>
+    <p>It's now the default in every training framework. No quality tradeoff — it's literally the same computation, just organised better.</p>
+  </div>
+
+  <h2>6. KV Caching</h2>
+  <div class="topic-card amber">
+    <h3>KV Cache <small>inference-time optimisation</small></h3>
+    <p>At inference, K and V for past tokens don't change. Instead of recomputing them every step, cache and reuse. Turns generation from O(N²) to O(N) per-token compute — essential for long generations.</p>
+    <p>Cache size: <code>2 × num_layers × num_kv_heads × d_head × seq_len × 2 bytes (fp16)</code>. For Llama-2 70B at 4k context, that's ~10 GB. This is why GQA matters so much.</p>
+  </div>
+
+  <h2>7. The state-of-the-art checklist</h2>
+  <p>When you hear "modern open LLM" (Llama-3, Mistral, Qwen-2, DeepSeek), it has nearly all of these:</p>
+  <table>
+    <thead>
+      <tr><th>Feature</th><th>Replaces</th><th>Why</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>RoPE</td><td>Sinusoidal / learned PE</td><td>Relative positions, extrapolates</td></tr>
+      <tr><td>RMSNorm</td><td>LayerNorm</td><td>Simpler, faster, fewer params</td></tr>
+      <tr><td>SwiGLU</td><td>GELU MLP</td><td>Better quality per param</td></tr>
+      <tr><td>GQA</td><td>MHA</td><td>Smaller KV cache, faster decode</td></tr>
+      <tr><td>FlashAttention</td><td>Naive attention</td><td>Faster + less memory, same math</td></tr>
+      <tr><td>MoE (optional)</td><td>Dense FFN</td><td>More total capacity, same compute</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Runnable: RoPE rotation in NumPy <span class="badge">Live</span></h2>
+
+  <div class="pyodide-loading" id="py-status">Python runtime: not loaded yet</div>
+
+  <div class="code-block" data-runnable>
+    <div class="code-block-header">
+      <span class="lang">Python · NumPy</span>
+      <span class="actions">
+        <button class="code-btn" data-action="reset">Reset</button>
+        <button class="code-btn" data-action="copy">Copy</button>
+        <button class="code-btn primary" data-action="run">Run ▶</button>
+      </span>
+    </div>
+    <div class="code-editable" contenteditable="true" spellcheck="false">import numpy as np
+
+def rope_rotate(x, positions, base=10000):
+    """Apply rotary positional embedding.
+    x: shape [seq_len, d] — pairs of dims rotated together
+    positions: shape [seq_len]
+    """
+    seq_len, d = x.shape
+    assert d % 2 == 0, "d must be even"
+
+    # Compute rotation angles for each (position, dim pair)
+    half_d = d // 2
+    theta = base ** (-2 * np.arange(half_d) / d)    # [half_d]
+    angles = positions[:, None] * theta[None, :]    # [seq_len, half_d]
+
+    cos = np.cos(angles)    # [seq_len, half_d]
+    sin = np.sin(angles)
+
+    # Split x into pairs: (x_even, x_odd)
+    x_even = x[:, 0::2]     # [seq_len, half_d]
+    x_odd  = x[:, 1::2]
+
+    # Rotate each pair
+    x_new_even = x_even * cos - x_odd * sin
+    x_new_odd  = x_even * sin + x_odd * cos
+
+    # Interleave back
+    out = np.empty_like(x)
+    out[:, 0::2] = x_new_even
+    out[:, 1::2] = x_new_odd
+    return out
+
+# Example: 4 tokens, d=8
+d = 8
+x = np.random.randn(4, d)
+positions = np.arange(4)
+x_rot = rope_rotate(x, positions)
+
+print("Original:")
+print(np.round(x, 2))
+print("\nAfter RoPE (different position → different rotation):")
+print(np.round(x_rot, 2))
+
+# Key property: dot product ⟨q_m, k_n⟩ depends only on (m−n)
+# Let's verify by comparing ⟨RoPE(q, m), RoPE(k, n)⟩ for different (m, n)
+# at the same offset (m − n = 2):
+q = np.random.randn(1, d)
+k = np.random.randn(1, d)
+
+for m_n in [(2, 0), (5, 3), (7, 5), (10, 8)]:
+    m, n = m_n
+    q_rot = rope_rotate(q, np.array([m]))
+    k_rot = rope_rotate(k, np.array([n]))
+    dot = (q_rot @ k_rot.T)[0, 0]
+    print(f"pos_q={m}, pos_k={n} (offset={m-n}): dot = {dot:.4f}")
+
+print("\nDot products differ slightly due to floating point,")
+print("but are *much* closer to each other than to other offsets —")
+print("which means RoPE encodes RELATIVE position, not absolute.")</div>
+    <div class="code-output-label">Output</div>
+    <pre class="code-output"></pre>
+  </div>
+
+  <h2>Key takeaways</h2>
+  <ul>
+    <li><strong>RoPE</strong> rotates Q and K by position-dependent angles — encoding relative position naturally</li>
+    <li><strong>GQA</strong> shares K/V across groups of Q heads — shrinks the KV cache drastically</li>
+    <li><strong>SwiGLU</strong> is a gated FFN variant that beats GELU MLPs on quality per parameter</li>
+    <li><strong>MoE</strong> uses many small experts with a router — large capacity, sparse compute</li>
+    <li><strong>FlashAttention</strong> is the same math, computed without materialising the full attention matrix</li>
+    <li><strong>KV caching</strong> makes autoregressive generation O(N) per-token instead of O(N²)</li>
+  </ul>
+
+  <div class="callout green">
+    <strong>You've finished the curriculum.</strong> You now know — at the matrix-operation level — every major piece of a modern LLM. The next step: <a href="https://www.youtube.com/watch?v=kCc8FmEb1nY" target="_blank" style="color: var(--green); font-weight: 600;">Karpathy's "Let's build GPT"</a>. Implement a working GPT from scratch. Two hours of Python. Best capstone you can do.
+  </div>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// ─── RoPE rotation demo ─────────────────────────────
+const canvas = document.getElementById('rope-canvas');
+const ctx = canvas.getContext('2d');
+const W = canvas.width, H = canvas.height;
+const CX = W / 2, CY = H / 2;
+const R = 100;
+
+function drawRope() {
+  const m = parseInt(document.getElementById('rope-pos').value);
+  const i = parseInt(document.getElementById('rope-dim').value);
+  document.getElementById('rope-pos-val').textContent = m;
+  document.getElementById('rope-dim-val').textContent = i;
+
+  const d = 64; // assumed dim
+  const freq = Math.pow(10000, -2 * i / d);
+  const angle = m * freq;
+  const wavelength = 2 * Math.PI / freq;
+
+  document.getElementById('rope-angle').textContent = angle.toFixed(2);
+  document.getElementById('rope-freq').textContent = freq.toFixed(4);
+  document.getElementById('rope-wavelength').textContent = wavelength < 1000 ? wavelength.toFixed(2) : wavelength.toExponential(1);
+
+  ctx.clearRect(0, 0, W, H);
+
+  // Grid
+  ctx.strokeStyle = 'rgba(0,0,0,0.08)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, CY); ctx.lineTo(W, CY);
+  ctx.moveTo(CX, 0); ctx.lineTo(CX, H);
+  ctx.stroke();
+
+  // Circle
+  ctx.strokeStyle = 'rgba(232, 76, 31, 0.2)';
+  ctx.setLineDash([4, 4]);
+  ctx.beginPath();
+  ctx.arc(CX, CY, R, 0, Math.PI * 2);
+  ctx.stroke();
+  ctx.setLineDash([]);
+
+  // Axis labels
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.font = '11px "JetBrains Mono", monospace';
+  ctx.fillText('dim 2i', W - 50, CY + 16);
+  ctx.fillText('dim 2i+1', CX + 10, 14);
+
+  // Original vector (at angle 0) — faint
+  const origX = CX + R;
+  const origY = CY;
+  ctx.strokeStyle = 'rgba(0,0,0,0.25)';
+  ctx.lineWidth = 2;
+  ctx.beginPath();
+  ctx.moveTo(CX, CY);
+  ctx.lineTo(origX, origY);
+  ctx.stroke();
+  ctx.fillStyle = 'rgba(0,0,0,0.4)';
+  ctx.beginPath(); ctx.arc(origX, origY, 4, 0, Math.PI * 2); ctx.fill();
+  ctx.fillText('original (pos=0)', origX + 8, origY + 4);
+
+  // Rotated vector
+  const endX = CX + R * Math.cos(angle);
+  const endY = CY - R * Math.sin(angle); // flip Y
+  ctx.strokeStyle = '#e84c1f';
+  ctx.lineWidth = 3;
+  ctx.beginPath();
+  ctx.moveTo(CX, CY);
+  ctx.lineTo(endX, endY);
+  ctx.stroke();
+
+  // Arrowhead
+  const ah = 10;
+  const ang = Math.atan2(endY - CY, endX - CX);
+  ctx.beginPath();
+  ctx.moveTo(endX, endY);
+  ctx.lineTo(endX - ah * Math.cos(ang - Math.PI/7), endY - ah * Math.sin(ang - Math.PI/7));
+  ctx.lineTo(endX - ah * Math.cos(ang + Math.PI/7), endY - ah * Math.sin(ang + Math.PI/7));
+  ctx.closePath();
+  ctx.fillStyle = '#e84c1f';
+  ctx.fill();
+
+  // Angle arc
+  if (angle > 0.05) {
+    ctx.strokeStyle = 'rgba(232, 76, 31, 0.5)';
+    ctx.lineWidth = 2;
+    ctx.beginPath();
+    ctx.arc(CX, CY, 30, 0, -angle, angle < 0);
+    ctx.stroke();
+    ctx.fillStyle = 'rgba(232, 76, 31, 0.8)';
+    ctx.font = '12px "JetBrains Mono", monospace';
+    const labX = CX + 38 * Math.cos(-angle/2);
+    const labY = CY + 38 * Math.sin(-angle/2);
+    ctx.fillText('θ', labX, labY);
+  }
+
+  // Origin
+  ctx.fillStyle = '#000';
+  ctx.beginPath(); ctx.arc(CX, CY, 4, 0, Math.PI * 2); ctx.fill();
+}
+
+document.getElementById('rope-pos').addEventListener('input', drawRope);
+document.getElementById('rope-dim').addEventListener('input', drawRope);
+drawRope();
+
+// ─── GQA visualizer ─────────────────────────────────
+function renderGQA() {
+  const group = parseInt(document.getElementById('gqa-slider').value);
+  document.getElementById('gqa-val').textContent = group;
+  const NUM_Q = 8;
+  // KV heads = ceil(Q / group)
+  const numKV = Math.ceil(NUM_Q / group);
+  document.getElementById('gqa-kv-count').textContent = numKV;
+  document.getElementById('gqa-savings').textContent = (NUM_Q / numKV).toFixed(1) + '×';
+
+  const qEl = document.getElementById('gqa-q-heads');
+  qEl.innerHTML = '';
+  for (let i = 0; i < NUM_Q; i++) {
+    const groupIdx = Math.floor(i / group) % 4;
+    const el = document.createElement('div');
+    el.className = `gqa-q-head grouped-${groupIdx}`;
+    el.textContent = `Q${i}`;
+    qEl.appendChild(el);
+  }
+
+  const kvEl = document.getElementById('gqa-kv-heads');
+  kvEl.innerHTML = '';
+  for (let i = 0; i < numKV; i++) {
+    const el = document.createElement('div');
+    el.className = `gqa-kv-head c${i % 4}`;
+    el.textContent = `KV${i}`;
+    kvEl.appendChild(el);
+  }
+}
+document.getElementById('gqa-slider').addEventListener('input', renderGQA);
+renderGQA();
+</script>
+{% endblock %}

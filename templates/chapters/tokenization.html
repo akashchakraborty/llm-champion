@@ -1,0 +1,383 @@
+{% extends "base.html" %}
+{% block title %}Ch 01 — Tokenization & Embeddings | LLM Champion{% endblock %}
+
+{% block extra_head %}
+<style>
+.token-input {
+  width: 100%;
+  padding: 14px 18px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 14px;
+  background: var(--bg-card);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  outline: none;
+  color: var(--text);
+  transition: border-color 0.15s;
+}
+.token-input:focus { border-color: var(--accent); }
+
+.token-display {
+  display: flex; flex-wrap: wrap; gap: 4px;
+  padding: 16px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  min-height: 60px;
+  margin-top: 12px;
+}
+.tok {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  padding: 7px 11px;
+  border-radius: 5px;
+  border: 1px solid var(--border);
+  transition: transform 0.15s;
+}
+.tok:hover { transform: translateY(-2px); }
+.tok-id {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  display: block;
+  text-align: center;
+  margin-top: 3px;
+  opacity: 0.7;
+}
+/* Cycle through colors */
+.tok.c0 { background: var(--accent-soft); color: var(--accent-deep); border-color: #f5b4a0; }
+.tok.c1 { background: var(--blue-soft);   color: #1e3a8a;          border-color: #a8c5f0; }
+.tok.c2 { background: var(--green-soft);  color: #065f46;          border-color: #8fd4be; }
+.tok.c3 { background: var(--purple-soft); color: #5b21b6;          border-color: #c4b0f0; }
+.tok.c4 { background: var(--amber-soft);  color: #78350f;          border-color: #f0c888; }
+.tok.c5 { background: var(--pink-soft);   color: #831843;          border-color: #f0b0c8; }
+
+.token-stats {
+  display: flex; gap: 18px; flex-wrap: wrap;
+  margin-top: 14px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  color: var(--text-muted);
+}
+.token-stat {
+  padding: 6px 12px;
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: 20px;
+}
+.token-stat strong { color: var(--accent); font-weight: 600; }
+
+.embedding-viz {
+  display: flex; flex-direction: column; gap: 8px;
+  margin: 16px 0;
+}
+.embed-row {
+  display: flex; align-items: center; gap: 8px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+}
+.embed-label {
+  min-width: 80px; padding: 8px 12px;
+  background: var(--bg-soft); color: var(--text);
+  border-radius: 5px; font-weight: 500;
+  text-align: right;
+}
+.embed-values {
+  display: flex; gap: 3px;
+}
+.embed-val {
+  min-width: 54px; min-height: 34px;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 4px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 11.5px;
+  font-weight: 500;
+}
+.embed-val.pos { background: var(--accent-soft); color: var(--accent-deep); }
+.embed-val.neg { background: var(--blue-soft);   color: #1e3a8a; }
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page">
+
+  <div class="eyebrow">Chapter 01 — Part I: The forward pass</div>
+  <h1>Tokenization<br><span style="color: var(--accent); font-style: italic; font-weight: 500;">& Embeddings</span></h1>
+  <p class="lede">Text is just a sequence of characters — but neural networks only speak numbers. This chapter covers how we bridge that gap: splitting text into <strong>tokens</strong>, mapping each token to an <strong>ID</strong>, and looking up its <strong>embedding vector</strong> from a giant table of learned meanings.</p>
+
+  <h2>Interactive tokenizer <span class="badge live">Live</span></h2>
+  <p>Type a sentence below. A simplified BPE-style tokenizer will split it into tokens. Each token gets a color for visual clarity and a pseudo-ID. Real tokenizers have ~50k-100k-sized vocabularies and more sophisticated merge rules.</p>
+
+  <div class="viz">
+    <div class="viz-title">Live tokenizer</div>
+    <div class="viz-subtitle">Type any text. See tokens + pseudo-IDs + vocab stats update instantly.</div>
+
+    <input type="text" id="token-input-field" class="token-input"
+           value="The cat sat on the mat. Transformers are remarkable."
+           placeholder="Type something...">
+
+    <div id="token-output" class="token-display"></div>
+
+    <div class="token-stats">
+      <div class="token-stat">Characters: <strong id="stat-chars">0</strong></div>
+      <div class="token-stat">Tokens: <strong id="stat-tokens">0</strong></div>
+      <div class="token-stat">Chars / token: <strong id="stat-ratio">0</strong></div>
+      <div class="token-stat">Unique tokens: <strong id="stat-unique">0</strong></div>
+    </div>
+  </div>
+
+  <h2>1. What is a token?</h2>
+  <p>A token is a chunk of text. Sometimes it's a whole word, sometimes a piece of a word, sometimes a single character. The choice affects vocabulary size, sequence length, and how the model handles rare words.</p>
+
+  <h3>Byte-Pair Encoding (BPE) — the dominant approach</h3>
+  <p>Modern LLMs (GPT, Llama, Claude) use <strong>BPE</strong>. It's learned from the training corpus by a simple iterative procedure:</p>
+  <ol>
+    <li>Start with every byte as its own token (256 tokens total)</li>
+    <li>Find the most frequent pair of adjacent tokens</li>
+    <li>Merge them into a new token; add to vocabulary</li>
+    <li>Repeat until the vocabulary hits the desired size (~50k for GPT-2, ~100k+ for modern models)</li>
+  </ol>
+
+  <div class="callout">
+    <strong>Why not just split on spaces?</strong> Because rare words like "champhorsumboid" would be unknown. BPE lets the model handle any text by falling back to sub-word pieces: "champ" + "hor" + "sum" + "boid". No OOV errors, ever.
+  </div>
+
+  <h2>2. Token IDs — integers, not strings</h2>
+  <p>After tokenisation, each token is a plain integer — its index in the vocabulary. A 50,257-token vocabulary (GPT-2) means IDs run from <code>0</code> to <code>50256</code>.</p>
+
+  <div class="formula-inline">
+    "The cat sat" → [<em>510</em>, <em>3797</em>, <em>3332</em>]
+  </div>
+
+  <h2>3. Embeddings — turning integers into vectors</h2>
+  <p>Integers can't be fed directly into a neural network — the number 3797 isn't "3797 times more meaningful" than 1. So every token ID gets mapped to a dense vector of learned numbers. This table is the <strong>embedding matrix</strong>.</p>
+
+  <div class="math">
+    <div class="math-label">Embedding matrix shape</div>
+    E ∈ ℝ<sup>V × d</sup>
+    <div class="note">where V = vocab size (e.g. 50,257) and d = embedding dimension (e.g. 768 for GPT-2 small, 12,288 for GPT-3)</div>
+  </div>
+
+  <p>For each token ID <code>i</code>, you simply grab row <code>i</code> from the matrix. That row <em>is</em> the token's initial vector representation.</p>
+
+  <div class="viz">
+    <div class="viz-title">Embedding similarity</div>
+    <div class="viz-subtitle">Related words have similar embeddings (close in vector space). Here's a d=6 view of three words.</div>
+    <div class="embedding-viz">
+      <div class="embed-row">
+        <div class="embed-label">cat</div>
+        <div class="embed-values">
+          <div class="embed-val pos">0.32</div>
+          <div class="embed-val neg">-0.11</div>
+          <div class="embed-val pos">0.84</div>
+          <div class="embed-val neg">-0.40</div>
+          <div class="embed-val pos">0.15</div>
+          <div class="embed-val neg">-0.22</div>
+        </div>
+      </div>
+      <div class="embed-row">
+        <div class="embed-label">dog</div>
+        <div class="embed-values">
+          <div class="embed-val pos">0.29</div>
+          <div class="embed-val neg">-0.08</div>
+          <div class="embed-val pos">0.81</div>
+          <div class="embed-val neg">-0.37</div>
+          <div class="embed-val pos">0.18</div>
+          <div class="embed-val neg">-0.25</div>
+        </div>
+      </div>
+      <div class="embed-row">
+        <div class="embed-label">car</div>
+        <div class="embed-values">
+          <div class="embed-val neg">-0.45</div>
+          <div class="embed-val pos">0.72</div>
+          <div class="embed-val neg">-0.33</div>
+          <div class="embed-val pos">0.61</div>
+          <div class="embed-val neg">-0.18</div>
+          <div class="embed-val pos">0.44</div>
+        </div>
+      </div>
+    </div>
+    <p style="font-size: 13px; margin-top: 14px; color: var(--text-muted);">
+      Notice: <strong>cat</strong> and <strong>dog</strong> have very similar vectors (semantically close). <strong>car</strong> is quite different. The embedding matrix <em>learns</em> this structure during training — nearby meanings cluster geometrically.
+    </p>
+  </div>
+
+  <div class="callout blue">
+    <strong>Important:</strong> These embeddings are not hand-designed. They're <em>learned</em> during training as part of the model's parameters. The embedding for <code>cat</code> at initialisation is random noise — only through gradient descent does it drift to a semantically meaningful location.
+  </div>
+
+  <h2>Runnable code — embeddings in action <span class="badge">Live</span></h2>
+  <p>Below is a working implementation. It creates a small embedding matrix, looks up vectors by ID, and demonstrates cosine similarity between words. Edit freely, add new vectors, check distances.</p>
+
+  <div class="pyodide-loading" id="py-status">Python runtime: not loaded yet</div>
+
+  <div class="code-block" data-runnable>
+    <div class="code-block-header">
+      <span class="lang">Python · NumPy</span>
+      <span class="actions">
+        <button class="code-btn" data-action="reset">Reset</button>
+        <button class="code-btn" data-action="copy">Copy</button>
+        <button class="code-btn primary" data-action="run">Run ▶</button>
+      </span>
+    </div>
+    <div class="code-editable" contenteditable="true" spellcheck="false">import numpy as np
+
+# Mini embedding table: vocab_size=5, d=6
+# Each row is the "meaning vector" for one token
+vocab = ['cat', 'dog', 'car', 'run', 'sit']
+
+E = np.array([
+    [ 0.32, -0.11,  0.84, -0.40,  0.15, -0.22],  # cat
+    [ 0.29, -0.08,  0.81, -0.37,  0.18, -0.25],  # dog
+    [-0.45,  0.72, -0.33,  0.61, -0.18,  0.44],  # car
+    [ 0.15,  0.05, -0.22,  0.18,  0.71, -0.33],  # run
+    [ 0.12, -0.09,  0.43, -0.20,  0.62, -0.15],  # sit
+])
+
+# Lookup: just indexing into the matrix
+token_ids = [0, 1, 2]   # cat, dog, car
+x = E[token_ids]
+print(f"Looked up {len(token_ids)} tokens, shape: {x.shape}\n")
+
+# Cosine similarity — how close are two words in meaning?
+def cos_sim(a, b):
+    return np.dot(a, b) / (np.linalg.norm(a) * np.linalg.norm(b))
+
+# Compare every pair
+print("Pairwise cosine similarity:")
+for i, w1 in enumerate(vocab):
+    for j, w2 in enumerate(vocab):
+        if i < j:
+            sim = cos_sim(E[i], E[j])
+            marker = " ← similar!" if sim > 0.7 else ""
+            print(f"  {w1:4s} vs {w2:4s}: {sim:+.3f}{marker}")
+
+# Try your own analogy:
+# king - man + woman ≈ queen  (classic word2vec example)
+# Use the vectors above to test your own relationships!</div>
+    <div class="code-output-label">Output</div>
+    <pre class="code-output"></pre>
+  </div>
+
+  <h2>4. Parameter count</h2>
+  <div class="math">
+    Params = V × d<br>
+    <br>
+    GPT-2 small: &nbsp; 50,257 × 768 &nbsp; = <em>38,597,376</em><br>
+    GPT-3:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; 50,257 × 12,288 = <em>617,558,016</em> &nbsp; (0.6B!)<br>
+    Llama-3:&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp;&nbsp; 128,000 × 4,096 &nbsp; = <em>524,288,000</em>
+    <div class="note">In GPT-3, the embedding table accounts for ~0.3% of 175B params. Most parameters live in the transformer blocks.</div>
+  </div>
+
+  <h2>Key takeaways</h2>
+  <ul>
+    <li><strong>Tokens</strong> are learned sub-word pieces, not whole words</li>
+    <li><strong>Token IDs</strong> are just integers — indices into a vocabulary</li>
+    <li><strong>Embeddings</strong> are dense vectors looked up by row from a learned matrix E ∈ ℝ<sup>V×d</sup></li>
+    <li><strong>Similar meanings</strong> end up as nearby points in embedding space</li>
+    <li>The whole process is: <code>text → tokens → IDs → vectors</code></li>
+  </ul>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// ─── Live tokenizer ───────────────────────────────────────────────
+// Simplified BPE-style: common word pieces merged, rare ones split
+
+const COMMON_TOKENS = new Set([
+  'the', 'The', 'a', 'A', 'an', 'An', 'and', 'or', 'but', 'if', 'is', 'are',
+  'was', 'were', 'be', 'been', 'being', 'have', 'has', 'had', 'do', 'does',
+  'did', 'will', 'would', 'could', 'should', 'may', 'might', 'can', 'shall',
+  'to', 'of', 'in', 'on', 'at', 'by', 'for', 'with', 'from', 'as', 'into',
+  'cat', 'dog', 'sat', 'mat', 'on', 'run', 'ran',
+  'it', 'its', 'this', 'that', 'these', 'those', 'I', 'you', 'he', 'she',
+  'we', 'they', 'them', 'us', 'him', 'her', 'me', 'my', 'your', 'our',
+  'ing', 'ly', 'ed', 'er', 'est', 'tion', 'able', 'ful', 'ness',
+]);
+
+const COMMON_PREFIXES = ['un', 're', 'pre', 'dis', 'mis', 'over', 'under'];
+const COMMON_SUFFIXES = ['ing', 'ed', 'er', 'est', 'ly', 'tion', 'able', 'ful', 'ness', 's'];
+
+// Simple deterministic "fake ID" for display — based on string hash
+function tokenId(s) {
+  let h = 5381;
+  for (let i = 0; i < s.length; i++) h = ((h << 5) + h + s.charCodeAt(i)) & 0xffff;
+  return h % 50257;
+}
+
+// Tokenize a single word into sub-word pieces
+function tokenizeWord(word) {
+  if (word.length <= 3) return [word];
+  if (COMMON_TOKENS.has(word.toLowerCase())) return [word];
+
+  // Try prefix split
+  for (const pre of COMMON_PREFIXES) {
+    if (word.toLowerCase().startsWith(pre) && word.length > pre.length + 2) {
+      return [word.substring(0, pre.length), ...tokenizeWord(word.substring(pre.length))];
+    }
+  }
+  // Try suffix split
+  for (const suf of COMMON_SUFFIXES) {
+    if (word.toLowerCase().endsWith(suf) && word.length > suf.length + 2) {
+      return [...tokenizeWord(word.substring(0, word.length - suf.length)), word.substring(word.length - suf.length)];
+    }
+  }
+  // Long word? chunk into 4-5 char pieces
+  if (word.length > 8) {
+    const mid = Math.floor(word.length / 2);
+    return [word.substring(0, mid), word.substring(mid)];
+  }
+  return [word];
+}
+
+function tokenize(text) {
+  // Split on whitespace but keep the spaces as part of tokens (GPT-style)
+  const tokens = [];
+  let chunks = text.split(/(\s+|[,.!?;:()"'—])/g).filter(c => c.length > 0);
+  for (const chunk of chunks) {
+    if (/^\s+$/.test(chunk)) {
+      // Merge whitespace with the following token
+      if (chunks.indexOf(chunk) < chunks.length - 1) continue;
+      tokens.push(chunk);
+    } else if (/^[,.!?;:()"'—]$/.test(chunk)) {
+      tokens.push(chunk);
+    } else {
+      // Actual word — maybe prepend space from previous chunk
+      const pieces = tokenizeWord(chunk);
+      // Add leading space to first piece if we have one
+      const idx = chunks.indexOf(chunk);
+      if (idx > 0 && /^\s+$/.test(chunks[idx - 1])) {
+        pieces[0] = ' ' + pieces[0];
+      }
+      tokens.push(...pieces);
+    }
+  }
+  return tokens;
+}
+
+function updateTokens() {
+  const input = document.getElementById('token-input-field');
+  const output = document.getElementById('token-output');
+  const text = input.value;
+
+  const tokens = tokenize(text);
+  output.innerHTML = '';
+  tokens.forEach((t, i) => {
+    const el = document.createElement('div');
+    el.className = `tok c${i % 6}`;
+    el.innerHTML = `${t.replace(/ /g, '·')}<span class="tok-id">id: ${tokenId(t)}</span>`;
+    output.appendChild(el);
+  });
+
+  document.getElementById('stat-chars').textContent = text.length;
+  document.getElementById('stat-tokens').textContent = tokens.length;
+  document.getElementById('stat-ratio').textContent = (text.length / Math.max(tokens.length, 1)).toFixed(1);
+  document.getElementById('stat-unique').textContent = new Set(tokens).size;
+}
+
+document.getElementById('token-input-field').addEventListener('input', updateTokens);
+updateTokens();
+</script>
+{% endblock %}

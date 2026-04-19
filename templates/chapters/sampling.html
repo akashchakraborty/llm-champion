@@ -1,0 +1,401 @@
+{% extends "base.html" %}
+{% block title %}Ch 08 — Sampling | LLM Champion{% endblock %}
+
+{% block extra_head %}
+<style>
+.sample-demo {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  margin: 24px 0;
+}
+.sample-row {
+  display: grid;
+  grid-template-columns: 80px 60px 1fr 60px;
+  gap: 10px; align-items: center;
+  margin: 6px 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12.5px;
+}
+.sample-row input[type="number"] {
+  width: 56px;
+  padding: 5px 7px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  text-align: center;
+  background: var(--bg-elev);
+  color: var(--text);
+  outline: none;
+}
+.sample-row input[type="number"]:focus { border-color: var(--accent); background: var(--bg-card); }
+.sample-bar {
+  height: 26px;
+  background: var(--bg-elev);
+  border-radius: 4px;
+  overflow: hidden; position: relative;
+}
+.sample-bar-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.35s ease, opacity 0.25s ease;
+  display: flex; align-items: center; padding-left: 10px;
+  color: #fff; font-weight: 500; font-size: 11px;
+  min-width: 40px;
+}
+.sample-bar-fill.excluded { background: #ccc; opacity: 0.4; }
+.sample-word-lbl { font-weight: 500; }
+.sample-word-lbl.top { color: var(--accent); font-weight: 600; }
+.sample-prob-lbl { text-align: right; color: var(--text-muted); }
+.sample-prob-lbl.excluded { text-decoration: line-through; opacity: 0.5; }
+
+.sample-controls {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 14px;
+  margin-bottom: 20px;
+}
+.sample-control {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 14px 16px;
+}
+.sample-control-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  margin-bottom: 4px;
+}
+.sample-control-name {
+  font-family: 'Fraunces', Georgia, serif;
+  font-weight: 600;
+  font-size: 15px;
+  margin-bottom: 10px;
+  letter-spacing: -0.01em;
+}
+.sample-control-val {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--accent);
+  float: right;
+}
+.sample-method-hdr {
+  display: flex; justify-content: space-between; align-items: baseline;
+  margin-bottom: 8px;
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page">
+
+  <div class="eyebrow">Chapter 08 — Part II: Training & sampling</div>
+  <h1>Sampling:<br><span style="color: var(--accent); font-style: italic; font-weight: 500;">Temp · Top-k · Top-p</span></h1>
+  <p class="lede">Training taught the model a probability distribution over next tokens. But how do we turn that distribution into actual generated text? Do we always pick the most likely token? Sometimes pick randomly? The answer — and the tradeoff between creativity and coherence — lives in <strong>sampling strategies</strong>.</p>
+
+  <h2>1. The setup</h2>
+  <p>At each step of generation, the model outputs <strong>logits</strong> — one raw score per vocabulary token. To sample, we:</p>
+  <ol>
+    <li>Apply softmax → get a probability distribution</li>
+    <li>Optionally modify the distribution (temperature, top-k, top-p)</li>
+    <li>Draw a sample from the modified distribution</li>
+  </ol>
+
+  <h2>2. Interactive: edit logits, tune the knobs <span class="badge live">Live</span></h2>
+  <p>Below are 6 candidate next tokens after <code>"The cat sat on the"</code>. <strong>Edit any logit</strong> on the left. Change temperature, top-k, and top-p — watch in real time how each strategy reshapes the distribution.</p>
+
+  <div class="sample-demo">
+    <div class="sample-controls">
+      <div class="sample-control">
+        <div class="sample-method-hdr">
+          <span class="sample-control-label">Knob 1 · Temperature</span>
+          <span class="sample-control-val" id="temp-val">1.0</span>
+        </div>
+        <input type="range" id="temp-slider" min="0.1" max="2.5" step="0.05" value="1.0" style="width: 100%;">
+        <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 6px;">0.1 = deterministic · 2.5 = chaos</div>
+      </div>
+      <div class="sample-control">
+        <div class="sample-method-hdr">
+          <span class="sample-control-label">Knob 2 · Top-k</span>
+          <span class="sample-control-val" id="topk-val">6</span>
+        </div>
+        <input type="range" id="topk-slider" min="1" max="6" step="1" value="6" style="width: 100%;">
+        <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 6px;">Keep only top k tokens</div>
+      </div>
+      <div class="sample-control">
+        <div class="sample-method-hdr">
+          <span class="sample-control-label">Knob 3 · Top-p</span>
+          <span class="sample-control-val" id="topp-val">1.00</span>
+        </div>
+        <input type="range" id="topp-slider" min="0.1" max="1.0" step="0.05" value="1.0" style="width: 100%;">
+        <div style="font-size: 11.5px; color: var(--text-muted); margin-top: 6px;">Keep tokens until cum prob = p</div>
+      </div>
+    </div>
+
+    <p style="font-size: 13px; color: var(--text-muted); margin-bottom: 6px;">
+      Context: <code>"The cat sat on the"</code>
+    </p>
+    <div id="sample-bars"></div>
+
+    <p style="font-size: 12.5px; color: var(--text-muted); margin-top: 14px;">
+      Greyed-out rows are excluded by top-k/top-p filtering. The remaining probabilities are renormalised to sum to 1.
+    </p>
+
+    <div style="display: flex; gap: 10px; margin-top: 14px; align-items: center; flex-wrap: wrap;">
+      <button id="sample-btn" class="primary">🎲 Draw a sample</button>
+      <div id="sample-result" style="font-family: 'JetBrains Mono', monospace; font-size: 13px;"></div>
+    </div>
+  </div>
+
+  <h2>3. Temperature explained</h2>
+  <div class="math">
+    <div class="math-label">Temperature scaling</div>
+    P(token) = softmax(logits / T)
+    <div class="note">T &lt; 1 makes distribution peakier (more deterministic). T = 1 is unchanged. T &gt; 1 flattens (more random).</div>
+  </div>
+
+  <div class="two-col">
+    <div>
+      <h4>Low temperature (T = 0.3)</h4>
+      <p style="font-size: 13.5px;">Sharp, predictable, coherent. The model always picks its top choices. Good for factual Q&amp;A, structured output.</p>
+    </div>
+    <div>
+      <h4>High temperature (T = 1.3)</h4>
+      <p style="font-size: 13.5px;">Creative, diverse, surprising. Even low-probability tokens get chosen occasionally. Good for creative writing, brainstorming.</p>
+    </div>
+  </div>
+
+  <h2>4. Top-k sampling</h2>
+  <p>Before sampling, keep only the <strong>k most probable tokens</strong> and zero out the rest. Renormalise, then sample from the survivors.</p>
+  <div class="callout">
+    <strong>The point:</strong> in a 50k-vocabulary, even after softmax there are thousands of tokens with tiny probabilities. Top-k (typically k=40 or 50) excludes those long-tail tokens entirely.
+  </div>
+
+  <h2>5. Top-p (nucleus) sampling — the modern default</h2>
+  <p>Instead of fixing k, keep the smallest set of tokens whose cumulative probability exceeds <strong>p</strong>. Adapts dynamically:</p>
+  <ul>
+    <li>When the distribution is sharp (one obvious answer), p=0.9 might keep only 1-2 tokens</li>
+    <li>When the distribution is flat (many plausible options), p=0.9 keeps many tokens</li>
+  </ul>
+
+  <div class="callout blue">
+    <strong>What most APIs actually do:</strong> temperature AND top-p together. Default <code>temperature=1</code>, <code>top_p=0.9</code> is a good all-purpose combo. For deterministic output, use <code>temperature=0</code> (greedy decoding — always pick max).
+  </div>
+
+  <h2>6. Greedy vs. sampling</h2>
+  <table>
+    <thead>
+      <tr><th>Strategy</th><th>Deterministic?</th><th>Use for</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>Greedy (argmax)</td><td>Yes</td><td>Structured output, math, code</td></tr>
+      <tr><td>Beam search</td><td>~Deterministic</td><td>Translation, summarisation</td></tr>
+      <tr><td>Top-k + temp</td><td>No</td><td>General chat</td></tr>
+      <tr><td>Top-p + temp</td><td>No</td><td>Creative writing, modern default</td></tr>
+    </tbody>
+  </table>
+
+  <h2>Runnable: all three methods side-by-side <span class="badge">Live</span></h2>
+
+  <div class="pyodide-loading" id="py-status">Python runtime: not loaded yet</div>
+
+  <div class="code-block" data-runnable>
+    <div class="code-block-header">
+      <span class="lang">Python · NumPy</span>
+      <span class="actions">
+        <button class="code-btn" data-action="reset">Reset</button>
+        <button class="code-btn" data-action="copy">Copy</button>
+        <button class="code-btn primary" data-action="run">Run ▶</button>
+      </span>
+    </div>
+    <div class="code-editable" contenteditable="true" spellcheck="false">import numpy as np
+
+np.random.seed(42)
+
+vocab = ['mat', 'chair', 'floor', 'table', 'sofa', 'rug']
+logits = np.array([4.2, 3.8, 2.1, 1.5, 0.9, 0.3])
+
+def softmax(x, T=1.0):
+    x = x / T
+    x = x - x.max()
+    e = np.exp(x)
+    return e / e.sum()
+
+def show(probs, label):
+    print(f"\n{label}")
+    for i, p in enumerate(probs):
+        bar = '█' * int(p * 40)
+        print(f"  {vocab[i]:6s} {p:.3f} {bar}")
+
+# Baseline — plain softmax
+probs = softmax(logits, T=1.0)
+show(probs, "T=1.0 (default)")
+
+# Low temperature → sharper
+show(softmax(logits, T=0.3), "T=0.3 (sharp, deterministic)")
+
+# High temperature → flatter
+show(softmax(logits, T=2.0), "T=2.0 (flat, creative)")
+
+# Top-k: keep only top k, zero the rest
+def top_k(probs, k):
+    top_idx = np.argsort(probs)[-k:]
+    filtered = np.zeros_like(probs)
+    filtered[top_idx] = probs[top_idx]
+    return filtered / filtered.sum()
+
+show(top_k(softmax(logits), k=3), "Top-k = 3")
+
+# Top-p (nucleus): keep smallest set whose cum prob > p
+def top_p(probs, p):
+    order = np.argsort(probs)[::-1]
+    sorted_probs = probs[order]
+    cum = np.cumsum(sorted_probs)
+    cutoff = np.searchsorted(cum, p) + 1
+    kept = order[:cutoff]
+    filtered = np.zeros_like(probs)
+    filtered[kept] = probs[kept]
+    return filtered / filtered.sum()
+
+show(top_p(softmax(logits), p=0.8), "Top-p = 0.8")
+
+# Sample many times — see the distribution
+samples = np.random.choice(
+    len(vocab), size=1000, p=top_p(softmax(logits, T=1.0), p=0.9)
+)
+counts = np.bincount(samples, minlength=len(vocab))
+print("\n1000 samples from softmax(T=1) + top-p(0.9):")
+for i in range(len(vocab)):
+    print(f"  {vocab[i]:6s} {counts[i]:4d} ({counts[i]/10:.1f}%)")</div>
+    <div class="code-output-label">Output</div>
+    <pre class="code-output"></pre>
+  </div>
+
+  <h2>Key takeaways</h2>
+  <ul>
+    <li><strong>Sampling</strong> turns the model's probability distribution into an actual token choice</li>
+    <li><strong>Temperature</strong> scales logits before softmax — low = sharp, high = flat</li>
+    <li><strong>Top-k</strong> keeps only the k most likely tokens</li>
+    <li><strong>Top-p (nucleus)</strong> keeps tokens until cumulative prob exceeds p — the modern default</li>
+    <li><strong>Temperature=0</strong> (or very low) = <strong>greedy decoding</strong>, fully deterministic</li>
+    <li>Common API defaults: <code>temperature=1, top_p=0.9</code></li>
+  </ul>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// ─── Sampling demo ───────────────────────────────────
+const vocab = ['mat', 'chair', 'floor', 'table', 'sofa', 'rug'];
+const INITIAL_LOGITS = [4.2, 3.8, 2.1, 1.5, 0.9, 0.3];
+let logits = INITIAL_LOGITS.slice();
+
+function softmax(arr, T) {
+  const scaled = arr.map(v => v / T);
+  const m = Math.max(...scaled);
+  const e = scaled.map(v => Math.exp(v - m));
+  const s = e.reduce((a,b)=>a+b, 0);
+  return e.map(v => v/s);
+}
+
+function applyFilters(probs, k, p) {
+  let included = new Array(probs.length).fill(true);
+
+  // top-k: keep only top k
+  if (k < probs.length) {
+    const idx = probs.map((v, i) => [v, i]).sort((a,b) => b[0]-a[0]);
+    const kept = new Set(idx.slice(0, k).map(x => x[1]));
+    included = included.map((val, i) => val && kept.has(i));
+  }
+
+  // top-p: keep smallest set with cum prob >= p
+  if (p < 1.0) {
+    const order = probs.map((v, i) => [v, i]).sort((a,b) => b[0]-a[0]);
+    let cum = 0;
+    const kept = new Set();
+    for (const [v, i] of order) {
+      kept.add(i);
+      cum += v;
+      if (cum >= p) break;
+    }
+    included = included.map((val, i) => val && kept.has(i));
+  }
+
+  const filtered = probs.map((v, i) => included[i] ? v : 0);
+  const sum = filtered.reduce((a,b) => a+b, 0);
+  const renormed = sum > 0 ? filtered.map(v => v/sum) : filtered;
+  return { renormed, included };
+}
+
+function renderBars() {
+  const T = parseFloat(document.getElementById('temp-slider').value);
+  const k = parseInt(document.getElementById('topk-slider').value);
+  const p = parseFloat(document.getElementById('topp-slider').value);
+  document.getElementById('temp-val').textContent = T.toFixed(2);
+  document.getElementById('topk-val').textContent = k;
+  document.getElementById('topp-val').textContent = p.toFixed(2);
+
+  const probs = softmax(logits, T);
+  const { renormed, included } = applyFilters(probs, k, p);
+  const topIdx = renormed.indexOf(Math.max(...renormed));
+
+  const container = document.getElementById('sample-bars');
+  container.innerHTML = '';
+  vocab.forEach((word, i) => {
+    const row = document.createElement('div');
+    row.className = 'sample-row';
+    const isTop = i === topIdx && included[i];
+    const excl = !included[i];
+    row.innerHTML = `
+      <div class="sample-word-lbl ${isTop ? 'top' : ''}">${word}</div>
+      <input type="number" step="0.1" value="${logits[i].toFixed(1)}" data-idx="${i}">
+      <div class="sample-bar">
+        <div class="sample-bar-fill ${excl ? 'excluded' : ''}" style="width: ${(renormed[i]*100).toFixed(1)}%">
+          ${renormed[i] > 0.02 ? (renormed[i]*100).toFixed(1) + '%' : ''}
+        </div>
+      </div>
+      <div class="sample-prob-lbl ${excl ? 'excluded' : ''}">${(renormed[i]*100).toFixed(1)}%</div>
+    `;
+    container.appendChild(row);
+  });
+
+  container.querySelectorAll('input[type="number"]').forEach(inp => {
+    inp.addEventListener('input', e => {
+      const idx = parseInt(e.target.dataset.idx);
+      const v = parseFloat(e.target.value);
+      if (!isNaN(v)) { logits[idx] = v; renderBars(); }
+    });
+  });
+}
+
+['temp-slider', 'topk-slider', 'topp-slider'].forEach(id => {
+  document.getElementById(id).addEventListener('input', renderBars);
+});
+
+document.getElementById('sample-btn').addEventListener('click', () => {
+  const T = parseFloat(document.getElementById('temp-slider').value);
+  const k = parseInt(document.getElementById('topk-slider').value);
+  const p = parseFloat(document.getElementById('topp-slider').value);
+  const { renormed } = applyFilters(softmax(logits, T), k, p);
+  // draw sample
+  const r = Math.random();
+  let cum = 0;
+  let pick = renormed.length - 1;
+  for (let i = 0; i < renormed.length; i++) {
+    cum += renormed[i];
+    if (r <= cum) { pick = i; break; }
+  }
+  document.getElementById('sample-result').innerHTML =
+    `→ sampled <strong style="color: var(--accent);">"${vocab[pick]}"</strong>`;
+});
+
+renderBars();
+</script>
+{% endblock %}

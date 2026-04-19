@@ -1,0 +1,361 @@
+{% extends "base.html" %}
+{% block title %}Ch 05 — Feed-Forward (MLP) | LLM Champion{% endblock %}
+
+{% block extra_head %}
+<style>
+.activation-compare {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 18px;
+  margin: 20px 0;
+}
+@media (max-width: 720px) { .activation-compare { grid-template-columns: 1fr; } }
+.act-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 20px;
+}
+.act-card h4 {
+  margin-top: 0;
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.act-plot {
+  width: 100%;
+  height: 180px;
+  background: var(--bg-elev);
+  border-radius: var(--radius-sm);
+  position: relative;
+  border: 1px solid var(--border);
+}
+
+.param-calc {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  margin: 24px 0;
+}
+.param-flow {
+  display: flex; align-items: center; justify-content: space-between;
+  margin: 20px 0;
+  flex-wrap: wrap; gap: 12px;
+}
+.param-block {
+  padding: 16px 20px;
+  background: var(--bg-elev);
+  border: 2px solid var(--border);
+  border-radius: var(--radius);
+  text-align: center;
+  min-width: 110px;
+  flex: 1;
+}
+.param-block.output { border-color: var(--accent); background: var(--accent-soft); }
+.param-block.expanded { background: var(--blue-soft); border-color: var(--blue); }
+.param-block-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  margin-bottom: 6px;
+}
+.param-block-dim {
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: 22px;
+  font-weight: 600;
+  color: var(--text);
+  letter-spacing: -0.01em;
+}
+.param-block-dim.accent { color: var(--accent-deep); }
+.param-block-dim.blue { color: #1e3a8a; }
+.param-arrow {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 16px;
+  color: var(--text-muted);
+  padding: 0 6px;
+  display: flex; flex-direction: column; align-items: center; gap: 3px;
+  flex-shrink: 0;
+}
+.param-arrow span {
+  font-size: 10px;
+  color: var(--accent);
+  font-weight: 500;
+  letter-spacing: 0.05em;
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page">
+
+  <div class="eyebrow">Chapter 05 — Part I: The forward pass</div>
+  <h1>Feed-Forward<br><span style="color: var(--accent); font-style: italic; font-weight: 500;">Layer (MLP)</span></h1>
+  <p class="lede">Every transformer block has two halves: attention (which mixes tokens) and the MLP (which transforms each token's representation in isolation). The MLP is where the model actually <strong>stores most of its knowledge</strong> — and where most of the parameters live.</p>
+
+  <h2>1. The role of the MLP</h2>
+  <div class="callout">
+    <strong>Attention moves information between tokens. The MLP computes with that information.</strong> After attention has gathered context for each token, the MLP transforms each token's contextualised representation through a small neural network — independently, one token at a time.
+  </div>
+
+  <h2>2. The formula</h2>
+  <div class="formula-centered">
+    MLP(x) = W<sub>2</sub> · GELU(W<sub>1</sub> · x + b<sub>1</sub>) + b<sub>2</sub>
+  </div>
+  <p>Two linear layers with a nonlinearity in between. The critical part is the <em>dimensions</em>: expand 4×, activate, contract back.</p>
+
+  <h2>Interactive: parameter flow <span class="badge live">Live</span></h2>
+  <p>Adjust d_model and the expansion ratio. Watch how the MLP expands to a higher-dim space, applies the nonlinearity, then contracts. Also see the parameter count change.</p>
+
+  <div class="param-calc">
+    <div class="control-row">
+      <div class="control-label">d_model</div>
+      <input type="range" id="dmodel-slider" min="64" max="2048" step="64" value="768">
+      <div class="control-value" id="dmodel-val">768</div>
+    </div>
+    <div class="control-row">
+      <div class="control-label">Expansion</div>
+      <input type="range" id="expand-slider" min="1" max="8" step="1" value="4">
+      <div class="control-value" id="expand-val">4×</div>
+    </div>
+
+    <div class="param-flow">
+      <div class="param-block">
+        <div class="param-block-label">Input x</div>
+        <div class="param-block-dim">
+          ℝ<sup><span id="d1">768</span></sup>
+        </div>
+      </div>
+      <div class="param-arrow">→<span id="arrow1">W₁</span></div>
+      <div class="param-block expanded">
+        <div class="param-block-label">After W₁</div>
+        <div class="param-block-dim blue">
+          ℝ<sup><span id="d2">3072</span></sup>
+        </div>
+      </div>
+      <div class="param-arrow">→<span>GELU</span></div>
+      <div class="param-block expanded">
+        <div class="param-block-label">After GELU</div>
+        <div class="param-block-dim blue">
+          ℝ<sup><span id="d3">3072</span></sup>
+        </div>
+      </div>
+      <div class="param-arrow">→<span id="arrow2">W₂</span></div>
+      <div class="param-block output">
+        <div class="param-block-label">Output</div>
+        <div class="param-block-dim accent">
+          ℝ<sup><span id="d4">768</span></sup>
+        </div>
+      </div>
+    </div>
+
+    <div class="dim-stats" style="display: grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap: 12px; margin-top: 18px;">
+      <div class="dim-stat">
+        <div class="dim-stat-label">W₁ params</div>
+        <div class="dim-stat-value"><span id="w1-params">2.36</span><span class="suffix"> M</span></div>
+      </div>
+      <div class="dim-stat">
+        <div class="dim-stat-label">W₂ params</div>
+        <div class="dim-stat-value"><span id="w2-params">2.36</span><span class="suffix"> M</span></div>
+      </div>
+      <div class="dim-stat">
+        <div class="dim-stat-label">Total MLP</div>
+        <div class="dim-stat-value"><span id="total-params">4.72</span><span class="suffix"> M</span></div>
+      </div>
+      <div class="dim-stat">
+        <div class="dim-stat-label">vs Attention (4d²)</div>
+        <div class="dim-stat-value" id="vs-attn">2.0×</div>
+      </div>
+    </div>
+  </div>
+
+  <h2>3. Why expand-then-contract?</h2>
+  <p>The nonlinearity (GELU) can only create meaningful transformations when it operates in a higher-dimensional space. W<sub>1</sub> projects into a 4× larger space where features become linearly separable, GELU applies a gating, and W<sub>2</sub> projects the transformed result back. The expansion creates <strong>bandwidth for computation</strong>.</p>
+
+  <h2>4. The GELU activation</h2>
+  <p>Transformers use GELU (Gaussian Error Linear Unit), not ReLU. Unlike ReLU which sharply zeros out negative values, GELU smoothly reduces them — giving better gradients.</p>
+
+  <div class="activation-compare">
+    <div class="act-card">
+      <h4>ReLU: max(0, x)</h4>
+      <div class="act-plot"><canvas id="relu-plot" width="400" height="180"></canvas></div>
+      <p style="font-size: 12.5px; margin-top: 10px; color: var(--text-muted);">Simple, fast. Used in pre-2018 models. Can "die" — if input is always negative, the neuron outputs zero forever.</p>
+    </div>
+    <div class="act-card">
+      <h4>GELU: x · Φ(x)</h4>
+      <div class="act-plot"><canvas id="gelu-plot" width="400" height="180"></canvas></div>
+      <p style="font-size: 12.5px; margin-top: 10px; color: var(--text-muted);">Smooth. Slightly negative for small negative inputs. Better gradients. Used by GPT and BERT.</p>
+    </div>
+  </div>
+
+  <h2>5. The MLP as associative memory</h2>
+  <p>Recent research has shown that MLPs function like a <strong>key-value memory</strong>:</p>
+  <ul>
+    <li>Each column of W<sub>1</sub> is a "key" that fires when the input matches a certain pattern</li>
+    <li>Each row of W<sub>2</sub> is the corresponding "value" that gets added to the output when that key fires</li>
+  </ul>
+
+  <div class="callout purple">
+    <strong>Big picture:</strong> Attention moves information around. MLPs process and memorise. Most of a transformer's knowledge — dates, names, facts, common-sense associations — lives in the MLP weights.
+  </div>
+
+  <h2>Runnable: MLP forward pass <span class="badge">Live</span></h2>
+
+  <div class="pyodide-loading" id="py-status">Python runtime: not loaded yet</div>
+
+  <div class="code-block" data-runnable>
+    <div class="code-block-header">
+      <span class="lang">Python · NumPy</span>
+      <span class="actions">
+        <button class="code-btn" data-action="reset">Reset</button>
+        <button class="code-btn" data-action="copy">Copy</button>
+        <button class="code-btn primary" data-action="run">Run ▶</button>
+      </span>
+    </div>
+    <div class="code-editable" contenteditable="true" spellcheck="false">import numpy as np
+from scipy.special import erf
+
+np.random.seed(0)
+
+def gelu(x):
+    # Exact GELU: x * Φ(x) where Φ is the Gaussian CDF
+    return 0.5 * x * (1 + erf(x / np.sqrt(2)))
+
+def relu(x):
+    return np.maximum(0, x)
+
+def mlp(x, W1, b1, W2, b2, activation=gelu):
+    h = x @ W1 + b1
+    h = activation(h)
+    y = h @ W2 + b2
+    return y
+
+# Tiny example: d=4, expand to 16
+d_model = 4
+d_ff = 4 * d_model
+
+W1 = np.random.randn(d_model, d_ff) * 0.1
+b1 = np.zeros(d_ff)
+W2 = np.random.randn(d_ff, d_model) * 0.1
+b2 = np.zeros(d_model)
+
+# One token's vector (maybe from attention)
+x = np.array([0.74, 0.84, 0.74, 0.84])
+
+y_gelu = mlp(x, W1, b1, W2, b2, activation=gelu)
+y_relu = mlp(x, W1, b1, W2, b2, activation=relu)
+
+print(f"Input:         {x}")
+print(f"Output (GELU): {np.round(y_gelu, 3)}")
+print(f"Output (ReLU): {np.round(y_relu, 3)}")
+
+# Compare GELU and ReLU on a range of inputs
+print("\nActivation values:")
+for v in [-2, -1, -0.5, 0, 0.5, 1, 2]:
+    print(f"  x={v:+.1f} → GELU={gelu(np.array([v]))[0]:+.3f}, ReLU={relu(np.array([v]))[0]:+.3f}")
+
+# Parameter count
+total = W1.size + W2.size + b1.size + b2.size
+print(f"\nTotal MLP params (d={d_model}): {total}")
+print(f"Scaled to GPT-2 (d=768): {8 * 768**2 + 5*768:,}")</div>
+    <div class="code-output-label">Output</div>
+    <pre class="code-output"></pre>
+  </div>
+
+  <h2>6. Parameter count</h2>
+  <div class="math">
+    Per MLP: &nbsp; 2 × d × 4d = 8d² parameters<br>
+    <br>
+    GPT-2 small (d=768): &nbsp; 8 × 768² = <em>4.7M</em> per layer<br>
+    GPT-3 (d=12288): &nbsp; 8 × 12288² = <em>1.2B</em> per layer × 96 = 116B
+    <div class="note">MLPs account for ~60% of all parameters in GPT-3. Attention is ~40%, embeddings are tiny by comparison.</div>
+  </div>
+
+  <h2>Key takeaways</h2>
+  <ul>
+    <li>The MLP is a <strong>2-layer neural network</strong> applied to each token independently</li>
+    <li>It expands to <strong>4× the dimension</strong>, applies <strong>GELU</strong>, then contracts back</li>
+    <li>The expansion gives the nonlinearity <strong>room to compute</strong></li>
+    <li>MLPs are where the model <strong>stores factual knowledge</strong> — like key-value memory</li>
+    <li>MLPs account for <strong>~60% of all parameters</strong> in a typical LLM</li>
+    <li>Unlike attention, the MLP does <strong>not mix information between tokens</strong></li>
+  </ul>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// Parameter calculator
+const dmodelSlider = document.getElementById('dmodel-slider');
+const expandSlider = document.getElementById('expand-slider');
+function fmt(n) {
+  if (n >= 1e9) return (n/1e9).toFixed(2) + ' B';
+  if (n >= 1e6) return (n/1e6).toFixed(2);
+  if (n >= 1e3) return (n/1e3).toFixed(1) + ' K';
+  return n.toString();
+}
+function update() {
+  const d = parseInt(dmodelSlider.value);
+  const m = parseInt(expandSlider.value);
+  document.getElementById('dmodel-val').textContent = d;
+  document.getElementById('expand-val').textContent = m + '×';
+  document.getElementById('d1').textContent = d;
+  document.getElementById('d2').textContent = d * m;
+  document.getElementById('d3').textContent = d * m;
+  document.getElementById('d4').textContent = d;
+  document.getElementById('arrow1').textContent = `W₁ (${d}×${d*m})`;
+  document.getElementById('arrow2').textContent = `W₂ (${d*m}×${d})`;
+
+  const w1 = d * d * m;
+  const w2 = d * m * d;
+  const total = w1 + w2;
+  document.getElementById('w1-params').textContent = fmt(w1);
+  document.getElementById('w2-params').textContent = fmt(w2);
+  document.getElementById('total-params').textContent = fmt(total);
+  const attnParams = 4 * d * d;
+  document.getElementById('vs-attn').textContent = (total / attnParams).toFixed(1) + '×';
+}
+dmodelSlider.addEventListener('input', update);
+expandSlider.addEventListener('input', update);
+update();
+
+// Activation plots
+function drawAxes(ctx, W, H) {
+  ctx.strokeStyle = 'rgba(0,0,0,0.15)';
+  ctx.lineWidth = 1;
+  ctx.beginPath();
+  ctx.moveTo(0, H/2); ctx.lineTo(W, H/2);  // x axis
+  ctx.moveTo(W/2, 0); ctx.lineTo(W/2, H);  // y axis
+  ctx.stroke();
+}
+function plotFunc(ctx, W, H, fn, color) {
+  ctx.strokeStyle = color;
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  for (let px = 0; px < W; px++) {
+    const x = (px - W/2) / (W/6);   // x ranges [-3, 3]
+    const y = fn(x);
+    const py = H/2 - y * (H/6);
+    if (px === 0) ctx.moveTo(px, py); else ctx.lineTo(px, py);
+  }
+  ctx.stroke();
+}
+function gelu(x) { return 0.5 * x * (1 + Math.tanh(Math.sqrt(2/Math.PI) * (x + 0.044715 * x*x*x))); }
+function relu(x) { return Math.max(0, x); }
+
+const reluCanvas = document.getElementById('relu-plot');
+const reluCtx = reluCanvas.getContext('2d');
+drawAxes(reluCtx, 400, 180);
+plotFunc(reluCtx, 400, 180, relu, '#2563eb');
+
+const geluCanvas = document.getElementById('gelu-plot');
+const geluCtx = geluCanvas.getContext('2d');
+drawAxes(geluCtx, 400, 180);
+plotFunc(geluCtx, 400, 180, gelu, '#e84c1f');
+</script>
+{% endblock %}

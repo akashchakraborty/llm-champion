@@ -1,0 +1,360 @@
+{% extends "base.html" %}
+{% block title %}Ch 04 — Multi-Head Attention | LLM Champion{% endblock %}
+
+{% block extra_head %}
+<style>
+.head-grid {
+  display: grid;
+  gap: 14px;
+  margin: 16px 0;
+}
+.head-card {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 16px 18px;
+  transition: all 0.2s;
+  cursor: pointer;
+}
+.head-card:hover { border-color: var(--border-strong); transform: translateY(-2px); }
+.head-card.h1 { border-left: 4px solid var(--accent); }
+.head-card.h2 { border-left: 4px solid var(--blue); }
+.head-card.h3 { border-left: 4px solid var(--green); }
+.head-card.h4 { border-left: 4px solid var(--amber); }
+.head-card.h5 { border-left: 4px solid var(--purple); }
+.head-card.h6 { border-left: 4px solid var(--pink); }
+
+.head-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  letter-spacing: 0.1em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+  margin-bottom: 8px;
+  font-weight: 500;
+}
+.head-title {
+  font-family: 'Fraunces', Georgia, serif;
+  font-weight: 600;
+  font-size: 15px;
+  margin-bottom: 6px;
+  letter-spacing: -0.01em;
+}
+.head-desc {
+  font-size: 12.5px;
+  color: var(--text-muted);
+  line-height: 1.55;
+}
+
+.head-count-demo {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  margin: 24px 0;
+}
+.dim-split-viz {
+  display: flex; gap: 4px; margin: 16px 0;
+  flex-wrap: wrap;
+}
+.dim-chunk {
+  height: 40px;
+  min-width: 30px;
+  flex: 1;
+  border-radius: 4px;
+  display: flex; align-items: center; justify-content: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  font-weight: 500;
+  color: #fff;
+  transition: all 0.3s ease;
+}
+.dim-full {
+  display: flex; gap: 1px; height: 40px;
+  border-radius: 4px; overflow: hidden;
+}
+.dim-stats {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(160px, 1fr));
+  gap: 12px;
+  margin-top: 16px;
+}
+.dim-stat {
+  padding: 14px 16px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.dim-stat-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  margin-bottom: 4px;
+}
+.dim-stat-value {
+  font-family: 'Fraunces', Georgia, serif;
+  font-weight: 600;
+  font-size: 22px;
+  color: var(--text);
+}
+.dim-stat-value .suffix {
+  font-size: 13px; color: var(--text-muted); font-weight: 400;
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page">
+
+  <div class="eyebrow">Chapter 04 — Part I: The forward pass</div>
+  <h1>Multi-Head<br><span style="color: var(--accent); font-style: italic; font-weight: 500;">Attention</span></h1>
+  <p class="lede">One attention mechanism is good — but running <em>several in parallel</em>, each learning to attend to different things, is what gives transformers their real power. This is multi-head attention. It's just Chapter 3 repeated <code>h</code> times, with a twist.</p>
+
+  <h2>1. The problem with single-head attention</h2>
+  <p>In Chapter 3, each token got <em>one</em> attention distribution over all other tokens. But language has many kinds of relationships happening simultaneously:</p>
+  <ul>
+    <li>Syntactic (what's the subject of this verb?)</li>
+    <li>Coreference (what does "it" refer to?)</li>
+    <li>Semantic (what nouns are nearby?)</li>
+    <li>Positional (what's directly adjacent?)</li>
+  </ul>
+  <p>Forcing one attention mechanism to capture all of these is wasteful. The fix: run <em>multiple heads</em>, each free to specialise.</p>
+
+  <h2>2. The core idea</h2>
+  <div class="callout">
+    <strong>Multi-head attention = h parallel self-attention layers, with smaller dimensions per head, then concatenated.</strong>
+  </div>
+
+  <p>If <code>d_model = 512</code> and <code>h = 8</code>, each head operates on <code>d_k = 64</code> dims. Then outputs are concatenated back to 512-D and projected through a final W<sup>O</sup>.</p>
+
+  <div class="math">
+    <div class="math-label">The multi-head formula</div>
+    MultiHead(Q, K, V) = Concat(head<sub>1</sub>, ..., head<sub>h</sub>) · W<sup>O</sup><br>
+    <br>
+    head<sub>i</sub> = Attention(Q · W<sup>Q</sup><sub>i</sub>, K · W<sup>K</sup><sub>i</sub>, V · W<sup>V</sup><sub>i</sub>)
+  </div>
+
+  <h2>3. Interactive: splitting d_model into heads <span class="badge live">Live</span></h2>
+  <p>Slide the number of heads. Watch how a 512-D vector gets split into equal-sized chunks — one per head. Each head then does its own attention computation on its slice.</p>
+
+  <div class="head-count-demo">
+    <div class="control-row">
+      <div class="control-label">Number of heads (h)</div>
+      <input type="range" id="heads-slider" min="1" max="16" step="1" value="8">
+      <div class="control-value" id="heads-val">8</div>
+    </div>
+
+    <div class="control-row">
+      <div class="control-label">Model dim (d_model)</div>
+      <input type="range" id="dmodel-slider" min="64" max="1024" step="64" value="512">
+      <div class="control-value" id="dmodel-val">512</div>
+    </div>
+
+    <p style="font-size: 13px; color: var(--text-muted); margin-top: 16px; margin-bottom: 6px; font-weight: 500;">
+      d_model split across h heads →
+    </p>
+    <div class="dim-full" id="dim-split"></div>
+
+    <div class="dim-stats">
+      <div class="dim-stat">
+        <div class="dim-stat-label">Per-head dim (d_k)</div>
+        <div class="dim-stat-value" id="dk-val">64</div>
+      </div>
+      <div class="dim-stat">
+        <div class="dim-stat-label">Total attn params</div>
+        <div class="dim-stat-value"><span id="params-val">1.05</span><span class="suffix"> M</span></div>
+      </div>
+      <div class="dim-stat">
+        <div class="dim-stat-label">Parallel ops</div>
+        <div class="dim-stat-value" id="ops-val">8</div>
+      </div>
+      <div class="dim-stat">
+        <div class="dim-stat-label">Valid split?</div>
+        <div class="dim-stat-value" id="valid-val" style="color: var(--green);">yes</div>
+      </div>
+    </div>
+  </div>
+
+  <h2>4. What heads actually learn (empirically)</h2>
+  <p>When researchers probe a trained transformer, they find heads have specialised into distinct roles. Here are real examples from analyses of GPT-2 and BERT:</p>
+
+  <div class="head-grid" style="grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));">
+    <div class="head-card h1">
+      <div class="head-label">Head example 1</div>
+      <div class="head-title">Previous-token</div>
+      <div class="head-desc">Each token attends to the one immediately before it. Useful for short-range syntax.</div>
+    </div>
+    <div class="head-card h2">
+      <div class="head-label">Head example 2</div>
+      <div class="head-title">Coreference</div>
+      <div class="head-desc">"it" attends to "the cat". Resolves what pronouns refer to.</div>
+    </div>
+    <div class="head-card h3">
+      <div class="head-label">Head example 3</div>
+      <div class="head-title">Punctuation</div>
+      <div class="head-desc">Every token attends to the next period/comma. Tracks sentence boundaries.</div>
+    </div>
+    <div class="head-card h4">
+      <div class="head-label">Head example 4</div>
+      <div class="head-title">Broadcast</div>
+      <div class="head-desc">Every token attends uniformly to a few special tokens (like [CLS] or &lt;bos&gt;).</div>
+    </div>
+    <div class="head-card h5">
+      <div class="head-label">Head example 5</div>
+      <div class="head-title">Subject-verb</div>
+      <div class="head-desc">Verbs attend to their grammatical subjects across arbitrary distance.</div>
+    </div>
+    <div class="head-card h6">
+      <div class="head-label">Head example 6</div>
+      <div class="head-title">Induction</div>
+      <div class="head-desc">If [A][B] appeared earlier, and we just saw [A] again, attend to the previous [B].</div>
+    </div>
+  </div>
+
+  <div class="callout blue">
+    <strong>Nobody programmed these behaviours.</strong> They emerge from training on text. One of the h heads naturally specialises into each role through gradient descent.
+  </div>
+
+  <h2>5. Parameter count</h2>
+  <div class="math">
+    Per layer: &nbsp; 4 × d × d &nbsp; = 4d² parameters<br>
+    &nbsp;&nbsp;&nbsp;&nbsp;(W<sup>Q</sup> + W<sup>K</sup> + W<sup>V</sup> + W<sup>O</sup>)<br>
+    <br>
+    GPT-2 small (d=768): &nbsp; 4 × 768² = <em>2,359,296</em> per layer × 12 = 28.3M<br>
+    GPT-3 (d=12288): &nbsp; 4 × 12288² = <em>603M</em> per layer × 96 = 58B
+  </div>
+
+  <h2>Runnable — multi-head attention in NumPy <span class="badge">Live</span></h2>
+
+  <div class="pyodide-loading" id="py-status">Python runtime: not loaded yet</div>
+
+  <div class="code-block" data-runnable>
+    <div class="code-block-header">
+      <span class="lang">Python · NumPy</span>
+      <span class="actions">
+        <button class="code-btn" data-action="reset">Reset</button>
+        <button class="code-btn" data-action="copy">Copy</button>
+        <button class="code-btn primary" data-action="run">Run ▶</button>
+      </span>
+    </div>
+    <div class="code-editable" contenteditable="true" spellcheck="false">import numpy as np
+
+np.random.seed(42)
+
+def softmax(x, axis=-1):
+    x = x - x.max(axis=axis, keepdims=True)
+    e = np.exp(x)
+    return e / e.sum(axis=axis, keepdims=True)
+
+def multi_head_attention(X, num_heads=4):
+    seq_len, d_model = X.shape
+    d_k = d_model // num_heads
+
+    # Learned projections (here: random)
+    W_q = np.random.randn(d_model, d_model) * 0.1
+    W_k = np.random.randn(d_model, d_model) * 0.1
+    W_v = np.random.randn(d_model, d_model) * 0.1
+    W_o = np.random.randn(d_model, d_model) * 0.1
+
+    # Project — get Q, K, V shape: [seq_len, d_model]
+    Q = X @ W_q
+    K = X @ W_k
+    V = X @ W_v
+
+    # Reshape to [num_heads, seq_len, d_k]
+    Q = Q.reshape(seq_len, num_heads, d_k).transpose(1, 0, 2)
+    K = K.reshape(seq_len, num_heads, d_k).transpose(1, 0, 2)
+    V = V.reshape(seq_len, num_heads, d_k).transpose(1, 0, 2)
+
+    # Scaled dot-product attention per head
+    scores = Q @ K.transpose(0, 2, 1) / np.sqrt(d_k)
+    attn = softmax(scores, axis=-1)
+    out = attn @ V   # [num_heads, seq_len, d_k]
+
+    # Concatenate heads: [seq_len, d_model]
+    out = out.transpose(1, 0, 2).reshape(seq_len, d_model)
+
+    # Final projection
+    return out @ W_o, attn
+
+# 4 tokens, d_model=16, 4 heads → d_k=4
+X = np.random.randn(4, 16)
+output, attn = multi_head_attention(X, num_heads=4)
+
+print(f"Input shape:     {X.shape}")
+print(f"Output shape:    {output.shape}")
+print(f"Attn shape:      {attn.shape}  (num_heads, seq, seq)\n")
+
+# Each head has its own attention pattern!
+print("Head 0 attention pattern:")
+print(np.round(attn[0], 2))
+print("\nHead 2 attention pattern:")
+print(np.round(attn[2], 2))
+print("\nNotice: different heads attend differently to the same tokens.")</div>
+    <div class="code-output-label">Output</div>
+    <pre class="code-output"></pre>
+  </div>
+
+  <h2>Key takeaways</h2>
+  <ul>
+    <li>Multi-head attention runs <strong>h parallel attention operations</strong> with smaller per-head dimensions</li>
+    <li>Each head has its <strong>own learned W<sup>Q</sup>, W<sup>K</sup>, W<sup>V</sup></strong> — free to specialise</li>
+    <li>Heads learn <strong>different patterns</strong>: previous-token, coreference, punctuation, broadcast, etc.</li>
+    <li>Outputs are <strong>concatenated</strong> then passed through a final <strong>W<sup>O</sup></strong> projection</li>
+  </ul>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+const headsSlider = document.getElementById('heads-slider');
+const dmodelSlider = document.getElementById('dmodel-slider');
+const headsVal = document.getElementById('heads-val');
+const dmodelVal = document.getElementById('dmodel-val');
+const dkVal = document.getElementById('dk-val');
+const paramsVal = document.getElementById('params-val');
+const opsVal = document.getElementById('ops-val');
+const validVal = document.getElementById('valid-val');
+const dimSplit = document.getElementById('dim-split');
+
+const COLORS = ['#e84c1f', '#2563eb', '#10b981', '#f59e0b', '#8b5cf6', '#ec4899',
+                '#06b6d4', '#84cc16', '#f97316', '#a855f7', '#14b8a6', '#ef4444',
+                '#3b82f6', '#22c55e', '#eab308', '#d946ef'];
+
+function update() {
+  const h = parseInt(headsSlider.value);
+  const d = parseInt(dmodelSlider.value);
+  headsVal.textContent = h;
+  dmodelVal.textContent = d;
+
+  const valid = d % h === 0;
+  const dk = Math.floor(d / h);
+
+  dkVal.textContent = valid ? dk : '—';
+  const params = (4 * d * d) / 1e6;
+  paramsVal.textContent = params < 1 ? params.toFixed(3) : params.toFixed(2);
+  opsVal.textContent = h;
+  validVal.textContent = valid ? 'yes' : 'no (d_model must be divisible by h)';
+  validVal.style.color = valid ? 'var(--green)' : 'var(--accent)';
+
+  // Render the dim split
+  dimSplit.innerHTML = '';
+  if (valid) {
+    for (let i = 0; i < h; i++) {
+      const chunk = document.createElement('div');
+      chunk.className = 'dim-chunk';
+      chunk.style.background = COLORS[i % COLORS.length];
+      chunk.textContent = `h${i} · ${dk}`;
+      dimSplit.appendChild(chunk);
+    }
+  }
+}
+
+headsSlider.addEventListener('input', update);
+dmodelSlider.addEventListener('input', update);
+update();
+</script>
+{% endblock %}

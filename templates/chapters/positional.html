@@ -1,0 +1,304 @@
+{% extends "base.html" %}
+{% block title %}Ch 02 — Positional Encoding | LLM Champion{% endblock %}
+
+{% block extra_head %}
+<style>
+.pe-heatmap {
+  display: grid;
+  gap: 1px;
+  background: var(--border-strong);
+  border-radius: var(--radius-sm);
+  padding: 1px;
+  overflow: hidden;
+  margin-top: 14px;
+}
+.pe-cell {
+  width: 100%;
+  height: 16px;
+  cursor: crosshair;
+  transition: transform 0.1s;
+}
+.pe-cell:hover { transform: scale(1.8); z-index: 5; }
+.pe-axes {
+  display: flex; justify-content: space-between;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  margin-top: 8px;
+  font-weight: 500;
+}
+
+.pe-tooltip {
+  position: fixed;
+  background: var(--text);
+  color: var(--bg);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  padding: 6px 10px;
+  border-radius: 4px;
+  pointer-events: none;
+  opacity: 0;
+  visibility: hidden;
+  transition: opacity 0.1s;
+  z-index: 100;
+  left: -9999px;
+  top: -9999px;
+}
+.pe-tooltip.show { opacity: 1; visibility: visible; }
+
+.freq-waves {
+  display: flex; flex-direction: column; gap: 8px;
+  margin: 14px 0;
+}
+.freq-wave {
+  height: 36px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: 4px;
+  position: relative;
+  overflow: hidden;
+}
+.freq-wave-label {
+  position: absolute; top: 50%; left: 10px;
+  transform: translateY(-50%);
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: var(--text-muted);
+  z-index: 2;
+  background: rgba(255,255,255,0.75);
+  padding: 2px 6px;
+  border-radius: 3px;
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page">
+
+  <div class="eyebrow">Chapter 02 — Part I: The forward pass</div>
+  <h1>Positional<br><span style="color: var(--accent); font-style: italic; font-weight: 500;">Encoding</span></h1>
+  <p class="lede">The self-attention mechanism we're about to meet has a strange property: it's <strong>order-agnostic</strong>. Swap two tokens and the output just swaps with them — the model can't tell "dog bit man" from "man bit dog". Positional encodings are how we fix it.</p>
+
+  <h2>1. Why attention needs help with position</h2>
+  <p>Attention computes relationships between tokens by looking at their <em>content</em> (the embedding vectors). It never looks at their <em>position</em>. To attention, a sequence is just a bag of vectors.</p>
+
+  <div class="callout">
+    <strong>The fix:</strong> Before feeding embeddings into the transformer, we <em>add</em> a position-specific vector to each one. Now every token's vector encodes both <em>what</em> it is (from the embedding) and <em>where</em> it is (from the positional encoding).
+  </div>
+
+  <div class="math">
+    <div class="math-label">The update at the input layer</div>
+    input<sub>i</sub> = E[token<sub>i</sub>] + PE(i)
+    <div class="note">E[token<sub>i</sub>] is the embedding. PE(i) is the positional encoding at position i. We simply add them element-wise.</div>
+  </div>
+
+  <h2>2. Sinusoidal positional encoding</h2>
+  <div class="math">
+    <div class="math-label">Sinusoidal PE formula</div>
+    PE(pos, 2i)&nbsp; = sin(pos / 10000<sup>2i/d</sup>)<br>
+    PE(pos, 2i+1) = cos(pos / 10000<sup>2i/d</sup>)
+    <div class="note">Even indices get sin, odd get cos. Each dimension is a wave; wavelength grows exponentially with dim.</div>
+  </div>
+
+  <h2>Interactive positional encoding heatmap <span class="badge live">Live</span></h2>
+  <p>Drag the sliders to change the number of positions and dimensions. Hover any cell to see its exact sin/cos value. Notice how low-index dimensions oscillate fast (encoding fine position), high-index oscillate slowly (encoding coarse position).</p>
+
+  <div class="viz">
+    <div class="viz-title">PE(pos, dim) — adjustable</div>
+
+    <div class="control-row">
+      <div class="control-label">Sequence length</div>
+      <input type="range" id="seq-slider" min="8" max="64" step="4" value="32">
+      <div class="control-value" id="seq-val">32</div>
+    </div>
+
+    <div class="control-row">
+      <div class="control-label">Dimensions (d)</div>
+      <input type="range" id="dim-slider" min="8" max="64" step="4" value="32">
+      <div class="control-value" id="dim-val">32</div>
+    </div>
+
+    <div id="pe-heatmap" class="pe-heatmap"></div>
+    <div class="pe-axes">
+      <span>← dim 0 (high freq)</span>
+      <span>dim →</span>
+      <span>dim max (low freq) →</span>
+    </div>
+    <p style="font-size: 13px; margin-top: 14px; color: var(--text-muted);">
+      Red = +1, blue = −1, white = 0. Each row is one position; each column is one dimension. Every position gets a unique pattern.
+    </p>
+  </div>
+
+  <div id="pe-tooltip" class="pe-tooltip"></div>
+
+  <h3>Why sinusoids specifically?</h3>
+  <ol>
+    <li><strong>Bounded values.</strong> Every component is in [−1, 1], same scale as embeddings. No scaling issues.</li>
+    <li><strong>Unique fingerprints.</strong> Every position gets a different pattern across dimensions.</li>
+    <li><strong>Relative position is linear.</strong> PE(pos+k) can be written as a linear function of PE(pos) — the model can learn to attend by <em>relative</em> offset.</li>
+    <li><strong>Extrapolation.</strong> Sinusoidal PE can handle sequences longer than it was trained on — the sine/cosine functions just keep going.</li>
+  </ol>
+
+  <h2>3. Learned positional embeddings (what GPT actually uses)</h2>
+  <p>Despite the elegance of sinusoids, many modern models skip them and just <em>learn</em> positional embeddings the same way they learn token embeddings — as a matrix you look up by row:</p>
+
+  <div class="math">
+    <div class="math-label">Learned positional embedding matrix</div>
+    P ∈ ℝ<sup>T × d</sup>
+    <div class="note">T = maximum sequence length. Row i is the position vector for position i.</div>
+  </div>
+
+  <div class="two-col">
+    <div>
+      <h4>Sinusoidal</h4>
+      <ul>
+        <li>Parameters added: Zero</li>
+        <li>Max length: Unlimited (in theory)</li>
+        <li>Used by: Original Transformer</li>
+      </ul>
+    </div>
+    <div>
+      <h4>Learned</h4>
+      <ul>
+        <li>Parameters added: T × d</li>
+        <li>Max length: Fixed at T</li>
+        <li>Used by: GPT-2, BERT, GPT-3</li>
+      </ul>
+    </div>
+  </div>
+
+  <div class="callout purple">
+    <strong>Spoiler for Chapter 9:</strong> Modern LLMs (Llama, Mistral, Claude) use neither of these. They use <strong>RoPE</strong> — Rotary Positional Embeddings — which encode position by <em>rotating</em> the Q and K vectors in attention. More in Chapter 9.
+  </div>
+
+  <h2>Runnable — compute sinusoidal PE yourself <span class="badge">Live</span></h2>
+
+  <div class="pyodide-loading" id="py-status">Python runtime: not loaded yet</div>
+
+  <div class="code-block" data-runnable>
+    <div class="code-block-header">
+      <span class="lang">Python · NumPy</span>
+      <span class="actions">
+        <button class="code-btn" data-action="reset">Reset</button>
+        <button class="code-btn" data-action="copy">Copy</button>
+        <button class="code-btn primary" data-action="run">Run ▶</button>
+      </span>
+    </div>
+    <div class="code-editable" contenteditable="true" spellcheck="false">import numpy as np
+
+def sinusoidal_pe(seq_len, d_model):
+    pe = np.zeros((seq_len, d_model))
+    position = np.arange(seq_len).reshape(-1, 1)
+    div_term = np.exp(np.arange(0, d_model, 2) * -(np.log(10000.0) / d_model))
+    pe[:, 0::2] = np.sin(position * div_term)
+    pe[:, 1::2] = np.cos(position * div_term)
+    return pe
+
+# Create PE for a small example
+pe = sinusoidal_pe(seq_len=6, d_model=8)
+print(f"PE shape: {pe.shape}\n")
+print("Position 0:", np.round(pe[0], 3))
+print("Position 1:", np.round(pe[1], 3))
+print("Position 2:", np.round(pe[2], 3))
+
+# Key property: PE(pos + k) is a linear transform of PE(pos)
+# Let's verify positions 3 and 5 are different:
+print(f"\nDistance(pos=0, pos=1): {np.linalg.norm(pe[0] - pe[1]):.3f}")
+print(f"Distance(pos=0, pos=5): {np.linalg.norm(pe[0] - pe[5]):.3f}")
+
+# Now: add PE to embeddings
+# Fake embeddings for 6 tokens
+E = np.random.randn(6, 8) * 0.1
+x_with_position = E + pe
+print(f"\nEmbeddings + PE shape: {x_with_position.shape}")</div>
+    <div class="code-output-label">Output</div>
+    <pre class="code-output"></pre>
+  </div>
+
+  <h2>Key takeaways</h2>
+  <ul>
+    <li><strong>Attention is order-blind</strong> — we must explicitly inject position info</li>
+    <li>We <strong>add</strong> a position vector to each token embedding before the transformer</li>
+    <li><strong>Sinusoidal PE</strong> uses sin/cos of different frequencies — no learnable parameters, unlimited length</li>
+    <li><strong>Learned PE</strong> is a simple lookup matrix — more flexible but length-limited</li>
+    <li>Modern models use <strong>RoPE</strong> (rotary) instead — covered in Chapter 9</li>
+  </ul>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+const heatmap = document.getElementById('pe-heatmap');
+const tooltip = document.getElementById('pe-tooltip');
+const seqSlider = document.getElementById('seq-slider');
+const dimSlider = document.getElementById('dim-slider');
+const seqVal = document.getElementById('seq-val');
+const dimVal = document.getElementById('dim-val');
+
+function lerpColor(t) {
+  // t in [-1, 1]: -1 = blue, 0 = white, 1 = red
+  if (t >= 0) {
+    const r = Math.round(255 - (1 - t) * 2);
+    const g = Math.round(229 - t * 175);
+    const b = Math.round(219 - t * 200);
+    return `rgb(${r},${g},${b})`;
+  } else {
+    const t2 = -t;
+    const r = Math.round(219 - t2 * 180);
+    const g = Math.round(232 - t2 * 130);
+    const b = Math.round(249 - t2 * 30);
+    return `rgb(${r},${g},${b})`;
+  }
+}
+
+function renderHeatmap() {
+  const seqLen = parseInt(seqSlider.value);
+  const dim = parseInt(dimSlider.value);
+  seqVal.textContent = seqLen;
+  dimVal.textContent = dim;
+
+  // Hide tooltip — cells are about to be destroyed and mouseleave won't fire
+  tooltip.classList.remove('show');
+
+  heatmap.style.gridTemplateColumns = `repeat(${dim}, 1fr)`;
+  heatmap.innerHTML = '';
+
+  for (let pos = 0; pos < seqLen; pos++) {
+    for (let i = 0; i < dim; i++) {
+      const pairIdx = Math.floor(i / 2);
+      const freq = 1 / Math.pow(10000, 2 * pairIdx / dim);
+      const val = (i % 2 === 0) ? Math.sin(pos * freq) : Math.cos(pos * freq);
+      const cell = document.createElement('div');
+      cell.className = 'pe-cell';
+      cell.style.background = lerpColor(val);
+      cell.dataset.pos = pos;
+      cell.dataset.dim = i;
+      cell.dataset.val = val.toFixed(4);
+
+      cell.addEventListener('mouseenter', (e) => {
+        const r = e.target.getBoundingClientRect();
+        const fnName = (i % 2 === 0) ? 'sin' : 'cos';
+        tooltip.textContent = `pos=${pos}, dim=${i}: ${fnName}(${(pos * freq).toFixed(4)}) = ${val.toFixed(4)}`;
+        tooltip.style.left = (r.left + r.width/2 - tooltip.offsetWidth/2) + 'px';
+        tooltip.style.top = (r.top - 30) + 'px';
+        tooltip.classList.add('show');
+      });
+      cell.addEventListener('mouseleave', () => tooltip.classList.remove('show'));
+      heatmap.appendChild(cell);
+    }
+  }
+}
+
+seqSlider.addEventListener('input', renderHeatmap);
+dimSlider.addEventListener('input', renderHeatmap);
+
+// Hide tooltip when mouse leaves the heatmap container entirely
+// (belt + suspenders — handles fast mouse exits where per-cell mouseleave may not fire)
+heatmap.addEventListener('mouseleave', () => tooltip.classList.remove('show'));
+// Also hide on scroll — tooltip is fixed-position, can't follow a scrolling page
+window.addEventListener('scroll', () => tooltip.classList.remove('show'), { passive: true });
+
+renderHeatmap();
+</script>
+{% endblock %}

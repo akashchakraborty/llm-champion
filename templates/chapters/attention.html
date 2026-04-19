@@ -1,0 +1,563 @@
+{% extends "base.html" %}
+{% block title %}Ch 03 — Self-Attention | LLM Champion{% endblock %}
+
+{% block extra_head %}
+<style>
+.attn-demo {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 28px 30px;
+  margin: 28px 0;
+}
+.attn-demo-header {
+  display: flex; justify-content: space-between; align-items: center;
+  margin-bottom: 4px; flex-wrap: wrap; gap: 12px;
+}
+.attn-demo h3 {
+  margin: 0; font-size: 20px;
+}
+.attn-section {
+  margin: 24px 0;
+  padding-top: 20px;
+  border-top: 1px dashed var(--border);
+}
+.attn-section:first-of-type { border-top: none; padding-top: 0; }
+
+.attn-section-label {
+  display: flex; align-items: center; gap: 12px;
+  font-family: 'Fraunces', Georgia, serif;
+  font-size: 15px;
+  font-weight: 600;
+  margin-bottom: 14px;
+  letter-spacing: -0.01em;
+}
+.attn-section-num {
+  width: 28px; height: 28px;
+  background: var(--accent);
+  color: #fff;
+  border-radius: 50%;
+  display: inline-flex; align-items: center; justify-content: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px; font-weight: 600;
+}
+
+.matrix-container {
+  display: flex; gap: 20px; align-items: flex-start;
+  flex-wrap: wrap; margin: 12px 0;
+}
+.matrix-block {
+  display: flex; flex-direction: column; gap: 8px;
+}
+.matrix-block-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px; font-weight: 600;
+  color: var(--text);
+  display: flex; align-items: center; gap: 6px;
+}
+.matrix-block-label .shape {
+  font-weight: 400;
+  color: var(--text-dim);
+  font-size: 11px;
+}
+.matrix-block-label .dot {
+  width: 8px; height: 8px; border-radius: 50%;
+}
+.matrix-block.input .dot  { background: var(--text); }
+.matrix-block.q-mat .dot  { background: var(--accent); }
+.matrix-block.k-mat .dot  { background: var(--blue); }
+.matrix-block.v-mat .dot  { background: var(--green); }
+.matrix-block.out .dot    { background: var(--purple); }
+.matrix-block.scores .dot { background: var(--amber); }
+
+.matrix-table {
+  display: grid; gap: 4px;
+}
+.matrix-table.cols-4 { grid-template-columns: repeat(4, auto); }
+.matrix-table.cols-3 { grid-template-columns: repeat(3, auto); }
+
+.row-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  margin-right: 6px;
+  display: flex; align-items: center;
+  height: 36px;
+}
+
+.token-row {
+  display: flex; align-items: center; gap: 6px;
+}
+
+.formula-inline {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 14px;
+  background: var(--bg-elev);
+  padding: 10px 16px;
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  display: inline-block;
+  margin: 8px 0;
+}
+.formula-inline em {
+  color: var(--accent); font-style: normal; font-weight: 500;
+}
+
+.formula-centered {
+  text-align: center;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 18px;
+  padding: 22px 28px;
+  background: linear-gradient(180deg, var(--bg-elev), var(--bg-soft));
+  border: 1px solid var(--border-strong);
+  border-radius: var(--radius);
+  margin: 24px 0;
+  letter-spacing: 0.01em;
+}
+.formula-centered em { color: var(--accent); font-style: normal; font-weight: 600; }
+
+.reset-btn {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 10.5px;
+  padding: 5px 11px;
+  background: transparent;
+  color: var(--text-muted);
+  border: 1px solid var(--border-strong);
+  border-radius: 5px;
+  cursor: pointer;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.reset-btn:hover { background: var(--bg-soft); color: var(--text); transform: none; }
+
+.heat-attn {
+  display: inline-grid;
+  grid-template-columns: auto repeat(3, 1fr);
+  gap: 3px;
+  background: var(--bg-soft);
+  padding: 6px;
+  border-radius: var(--radius-sm);
+  max-width: 340px;
+}
+.heat-attn .heat-cell { min-width: 72px; min-height: 40px; }
+.heat-attn .heat-label { min-height: 40px; min-width: 56px; font-weight: 600; }
+
+.runnable-block {
+  margin: 28px 0;
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page">
+
+  <div class="eyebrow">Chapter 03 — Part I: The forward pass</div>
+  <h1>Self-Attention<br><span style="color: var(--accent); font-style: italic; font-weight: 500;">(Q, K, V)</span></h1>
+  <p class="lede">The chapter that matters most. Self-attention is the one mechanism that makes transformers work — everything else is plumbing. Below, you can <strong>edit every number</strong>, watch Q/K/V recompute, and see the attention weights update in real time.</p>
+
+  <h2>The one-sentence version</h2>
+  <div class="callout">
+    <strong>Self-attention lets every token "look at" every other token in the sequence</strong> — and pull in relevant information from them, with "relevance" computed from the tokens themselves.
+  </div>
+
+  <h2>The formula — all of attention in one line</h2>
+  <div class="formula-centered">
+    Attention(Q, K, V) = softmax(<em>QK<sup>⊤</sup></em> / √d<sub>k</sub>) · V
+  </div>
+  <p>That's everything. Let's unpack it with an <strong>editable</strong> example below. Change any number in the input matrix X and watch the entire computation rerun — Q, K, V, attention scores, softmax, output.</p>
+
+  <!-- ─── INTERACTIVE DEMO ─── -->
+  <div class="attn-demo">
+    <div class="attn-demo-header">
+      <h3>Live attention calculator <span class="badge live">Interactive</span></h3>
+      <button id="reset-attn" class="reset-btn">↻ Reset values</button>
+    </div>
+    <p style="font-size: 13.5px; color: var(--text-muted); margin-bottom: 24px;">
+      3 tokens ("cat", "sat", "on") × 4-dim embeddings. Weight matrices W<sup>Q</sup>, W<sup>K</sup>, W<sup>V</sup> are the identity for simplicity, so Q = K = V = X. In a real model these are <em>learned</em> parameters. Edit any blue input cell below to see the entire computation update.
+    </p>
+
+    <!-- INPUT X -->
+    <div class="attn-section">
+      <div class="attn-section-label">
+        <span class="attn-section-num">1</span>
+        Input matrix X
+      </div>
+      <div class="matrix-container">
+        <div class="matrix-block input">
+          <div class="matrix-block-label"><span class="dot"></span> X <span class="shape">(3 × 4)</span></div>
+          <div class="matrix-table cols-4" id="input-matrix"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Q K V -->
+    <div class="attn-section">
+      <div class="attn-section-label">
+        <span class="attn-section-num">2</span>
+        Projections: Q = X·W<sup>Q</sup>, K = X·W<sup>K</sup>, V = X·W<sup>V</sup>
+      </div>
+      <div class="matrix-container">
+        <div class="matrix-block q-mat">
+          <div class="matrix-block-label"><span class="dot"></span> Q <span class="shape">(3 × 4)</span></div>
+          <div class="matrix-table cols-4" id="q-matrix"></div>
+        </div>
+        <div class="matrix-block k-mat">
+          <div class="matrix-block-label"><span class="dot"></span> K <span class="shape">(3 × 4)</span></div>
+          <div class="matrix-table cols-4" id="k-matrix"></div>
+        </div>
+        <div class="matrix-block v-mat">
+          <div class="matrix-block-label"><span class="dot"></span> V <span class="shape">(3 × 4)</span></div>
+          <div class="matrix-table cols-4" id="v-matrix"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Scores -->
+    <div class="attn-section">
+      <div class="attn-section-label">
+        <span class="attn-section-num">3</span>
+        Raw scores: Q · K<sup>⊤</sup>, then scaled by √d<sub>k</sub> = 2
+      </div>
+      <div class="matrix-container">
+        <div class="matrix-block scores">
+          <div class="matrix-block-label"><span class="dot"></span> QK<sup>⊤</sup> <span class="shape">(3 × 3)</span></div>
+          <div class="matrix-table cols-3" id="scores-matrix"></div>
+        </div>
+        <div class="matrix-op">÷ 2 =</div>
+        <div class="matrix-block scores">
+          <div class="matrix-block-label"><span class="dot"></span> Scaled <span class="shape">(3 × 3)</span></div>
+          <div class="matrix-table cols-3" id="scaled-matrix"></div>
+        </div>
+      </div>
+    </div>
+
+    <!-- Attention weights heatmap -->
+    <div class="attn-section">
+      <div class="attn-section-label">
+        <span class="attn-section-num">4</span>
+        Softmax → attention weights (rows sum to 1)
+      </div>
+      <div id="attn-heatmap" class="heat-attn"></div>
+      <p style="font-size: 12.5px; color: var(--text-muted); margin-top: 12px;">
+        Row i tells you how much token i attends to each other token. Darker = higher weight. Hover any cell to see the exact value.
+      </p>
+    </div>
+
+    <!-- Output -->
+    <div class="attn-section">
+      <div class="attn-section-label">
+        <span class="attn-section-num">5</span>
+        Output: weighted sum of V values
+      </div>
+      <div class="matrix-container">
+        <div class="matrix-block out">
+          <div class="matrix-block-label"><span class="dot"></span> Attention(Q, K, V) = A · V <span class="shape">(3 × 4)</span></div>
+          <div class="matrix-table cols-4" id="output-matrix"></div>
+        </div>
+      </div>
+    </div>
+
+  </div>
+  <!-- ─── END DEMO ─── -->
+
+  <h2>Why this works — the deep intuition</h2>
+  <ul>
+    <li>Every token asks: "given what I am (my <strong>query</strong>), which other tokens are relevant to me?" — computed via dot-product similarity between Q and K</li>
+    <li>The <strong>softmax</strong> turns raw similarities into attention weights that sum to 1</li>
+    <li>The output for each token is a <strong>mixture of everyone's value content</strong>, weighted by attention</li>
+    <li>The model <em>learns</em> what "relevant" means by adjusting W<sup>Q</sup>, W<sup>K</sup>, W<sup>V</sup> during training</li>
+  </ul>
+
+  <h2>Scaling by √d<sub>k</sub> — why?</h2>
+  <div class="callout blue">
+    <strong>The scaling trick:</strong> When d<sub>k</sub> is large, dot products can get huge. Huge values feed into softmax, which then produces essentially one-hot outputs — and gradients vanish. Dividing by √d<sub>k</sub> keeps variance manageable so softmax doesn't saturate.
+  </div>
+
+  <h2>Causal masking (for GPT-style models)</h2>
+  <p>GPT is trained to <em>predict</em> the next token. If position 3 could attend to position 5 (the future), it would be cheating. So we mask out future positions <strong>before softmax</strong>:</p>
+  <div class="formula-inline">
+    Scaled[i, j] = −∞ &nbsp; for all j &gt; i
+  </div>
+  <p>After softmax, e<sup>−∞</sup> = 0, so masked positions get zero weight. Token i can only attend to tokens 0..i.</p>
+
+  <h2>Runnable NumPy implementation <span class="badge">Live</span></h2>
+  <p>Below is the same calculation as the visualizer above — in actual Python. Edit the numbers, change the values, add a causal mask. Click <strong>Run</strong> and the code executes in your browser via Pyodide. Press <kbd>Ctrl/Cmd + Enter</kbd> in the editor to run quickly.</p>
+
+  <div class="pyodide-loading" id="py-status">Python runtime: not loaded yet</div>
+
+  <div class="runnable-block">
+    <div class="code-block" data-runnable>
+      <div class="code-block-header">
+        <span class="lang">Python · NumPy</span>
+        <span class="actions">
+          <button class="code-btn" data-action="reset">Reset</button>
+          <button class="code-btn" data-action="copy">Copy</button>
+          <button class="code-btn primary" data-action="run">Run ▶</button>
+        </span>
+      </div>
+      <div class="code-editable" contenteditable="true" spellcheck="false">import numpy as np
+
+# Input: 3 tokens, 4 dimensions each
+X = np.array([
+    [1.0, 0.0, 1.0, 0.0],   # "cat"
+    [0.0, 2.0, 0.0, 2.0],   # "sat"
+    [1.0, 1.0, 1.0, 1.0],   # "on"
+])
+
+# For simplicity, W_Q = W_K = W_V = identity
+# In a real model these are learned parameters
+d_k = 4
+Q = X.copy()
+K = X.copy()
+V = X.copy()
+
+# Step 1: scores = Q @ K.T
+scores = Q @ K.T
+print("Raw scores:")
+print(scores, "\n")
+
+# Step 2: scale by sqrt(d_k)
+scaled = scores / np.sqrt(d_k)
+print("Scaled:")
+print(scaled, "\n")
+
+# Step 3: softmax (row-wise)
+def softmax(x, axis=-1):
+    x = x - x.max(axis=axis, keepdims=True)
+    e = np.exp(x)
+    return e / e.sum(axis=axis, keepdims=True)
+
+attn = softmax(scaled, axis=-1)
+print("Attention weights (rows sum to 1):")
+print(np.round(attn, 3), "\n")
+
+# Step 4: weighted sum of V
+output = attn @ V
+print("Output:")
+print(np.round(output, 3))</div>
+      <div class="code-output-label">Output</div>
+      <pre class="code-output"></pre>
+    </div>
+  </div>
+
+  <h3>Now try it yourself</h3>
+  <p>Modify the code above to experiment. Some suggestions:</p>
+  <ul>
+    <li><strong>Apply a causal mask</strong>: add <code>scaled[np.triu_indices(3, k=1)] = -np.inf</code> before the softmax</li>
+    <li><strong>Change the scaling</strong>: what happens with <code>scaled = scores</code> (no scaling)? Or <code>scores * 5</code>?</li>
+    <li><strong>Make W<sub>Q</sub> non-trivial</strong>: define a random 4×4 matrix, set <code>Q = X @ W_Q</code>, watch attention patterns shift</li>
+    <li><strong>Print intermediate shapes</strong>: <code>print(Q.shape, K.T.shape, scores.shape)</code></li>
+  </ul>
+
+  <h2>Full PyTorch implementation (reference)</h2>
+  <p>For comparison, here's the same operation in PyTorch — this is what you'd actually use in a real model. Not runnable in the browser (PyTorch needs native libraries), but the NumPy version above does the identical math.</p>
+
+  <div class="code-block">
+    <div class="code-block-header">
+      <span class="lang">Python · PyTorch</span>
+      <span class="actions"><button class="code-btn" data-action="copy">Copy</button></span>
+    </div>
+    <pre><code><span class="tok-keyword">import</span> torch
+<span class="tok-keyword">import</span> torch.nn <span class="tok-keyword">as</span> nn
+<span class="tok-keyword">import</span> torch.nn.functional <span class="tok-keyword">as</span> F
+
+<span class="tok-keyword">class</span> <span class="tok-class">SelfAttention</span>(nn.Module):
+    <span class="tok-keyword">def</span> <span class="tok-function">__init__</span>(self, d_model):
+        super().__init__()
+        self.d_k = d_model
+        self.W_q = nn.Linear(d_model, d_model, bias=<span class="tok-keyword">False</span>)
+        self.W_k = nn.Linear(d_model, d_model, bias=<span class="tok-keyword">False</span>)
+        self.W_v = nn.Linear(d_model, d_model, bias=<span class="tok-keyword">False</span>)
+
+    <span class="tok-keyword">def</span> <span class="tok-function">forward</span>(self, x, mask=<span class="tok-keyword">None</span>):
+        <span class="tok-comment"># x shape: [batch, seq, d_model]</span>
+        Q = self.W_q(x)
+        K = self.W_k(x)
+        V = self.W_v(x)
+
+        scores = Q @ K.transpose(-<span class="tok-number">2</span>, -<span class="tok-number">1</span>)
+        scores = scores / (self.d_k ** <span class="tok-number">0.5</span>)
+
+        <span class="tok-keyword">if</span> mask <span class="tok-keyword">is not</span> <span class="tok-keyword">None</span>:
+            scores = scores.masked_fill(mask == <span class="tok-number">0</span>, <span class="tok-function">float</span>(<span class="tok-string">'-inf'</span>))
+
+        attn = F.softmax(scores, dim=-<span class="tok-number">1</span>)
+        out = attn @ V
+        <span class="tok-keyword">return</span> out, attn</code></pre>
+  </div>
+
+  <h2>Key takeaways</h2>
+  <ul>
+    <li>Every token gets three vectors: <strong>Query, Key, Value</strong> — from learned projections of the same input</li>
+    <li>Attention scores come from <strong>Q · K<sup>⊤</sup></strong></li>
+    <li><strong>Scale by √d<sub>k</sub></strong> to prevent softmax saturation</li>
+    <li><strong>Softmax</strong> normalises each row to sum to 1 (a probability distribution)</li>
+    <li>Output is a <strong>weighted sum of V vectors</strong></li>
+    <li>For GPT, apply a <strong>causal mask</strong> before softmax</li>
+  </ul>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// ─── Interactive attention visualizer ─────────────────────────────────
+
+const INITIAL_X = [
+  [1.0, 0.0, 1.0, 0.0],
+  [0.0, 2.0, 0.0, 2.0],
+  [1.0, 1.0, 1.0, 1.0],
+];
+const TOKEN_NAMES = ['cat', 'sat', 'on'];
+let X = INITIAL_X.map(row => row.slice());
+
+// Matrix operations (pure JS — no NumPy needed client-side)
+function matMul(A, B) {
+  const m = A.length, n = B[0].length, k = B.length;
+  const out = Array.from({length: m}, () => new Array(n).fill(0));
+  for (let i = 0; i < m; i++)
+    for (let j = 0; j < n; j++)
+      for (let l = 0; l < k; l++)
+        out[i][j] += A[i][l] * B[l][j];
+  return out;
+}
+function transpose(A) {
+  return A[0].map((_, j) => A.map(row => row[j]));
+}
+function softmaxRow(row) {
+  const max = Math.max(...row);
+  const exp = row.map(v => Math.exp(v - max));
+  const sum = exp.reduce((a,b) => a+b, 0);
+  return exp.map(v => v/sum);
+}
+function scale(A, k) {
+  return A.map(row => row.map(v => v/k));
+}
+function format(v) {
+  if (Math.abs(v) < 0.005) return '0.00';
+  return v.toFixed(2);
+}
+
+// Render editable input matrix
+function renderInputMatrix() {
+  const el = document.getElementById('input-matrix');
+  el.innerHTML = '';
+  X.forEach((row, i) => {
+    row.forEach((val, j) => {
+      const input = document.createElement('input');
+      input.type = 'number';
+      input.step = '0.1';
+      input.className = 'matrix-cell-input';
+      input.value = val.toFixed(1);
+      input.addEventListener('input', (e) => {
+        const v = parseFloat(e.target.value);
+        if (!isNaN(v)) {
+          X[i][j] = v;
+          recompute();
+        }
+      });
+      el.appendChild(input);
+    });
+  });
+}
+
+// Render readonly matrix
+function renderReadonly(id, M, colorClass = '') {
+  const el = document.getElementById(id);
+  const existing = el.children;
+  M.forEach((row, i) => {
+    row.forEach((val, j) => {
+      const idx = i * row.length + j;
+      let cell = existing[idx];
+      if (!cell) {
+        cell = document.createElement('div');
+        cell.className = 'matrix-cell-readonly ' + colorClass;
+        el.appendChild(cell);
+      }
+      const newVal = format(val);
+      if (cell.textContent !== newVal) {
+        cell.textContent = newVal;
+        cell.classList.remove('updated');
+        void cell.offsetWidth; // force reflow
+        cell.classList.add('updated');
+      }
+    });
+  });
+}
+
+// Render attention heatmap with labels
+function renderAttnHeatmap(attn) {
+  const el = document.getElementById('attn-heatmap');
+  el.innerHTML = '';
+  // Header row
+  el.appendChild(Object.assign(document.createElement('div'), {className: 'heat-label', textContent: ''}));
+  TOKEN_NAMES.forEach(name => {
+    const lbl = document.createElement('div');
+    lbl.className = 'heat-label';
+    lbl.textContent = name;
+    el.appendChild(lbl);
+  });
+  // Data rows
+  attn.forEach((row, i) => {
+    const rowLabel = document.createElement('div');
+    rowLabel.className = 'heat-label';
+    rowLabel.textContent = TOKEN_NAMES[i] + ' →';
+    el.appendChild(rowLabel);
+    row.forEach(val => {
+      const cell = document.createElement('div');
+      cell.className = 'heat-cell';
+      // Color by value (accent red scale)
+      const intensity = Math.pow(val, 0.7);
+      const r = Math.round(253 - intensity * 21);
+      const g = Math.round(229 - intensity * 153);
+      const b = Math.round(219 - intensity * 188);
+      cell.style.background = `rgb(${r},${g},${b})`;
+      cell.style.color = intensity > 0.5 ? '#fff' : '#7a210a';
+      cell.textContent = val.toFixed(2);
+      cell.title = `${TOKEN_NAMES[i]} → ${TOKEN_NAMES[attn[i].indexOf(val)] || ''}: ${val.toFixed(4)}`;
+      el.appendChild(cell);
+    });
+  });
+}
+
+// Full recomputation
+function recompute() {
+  // W_Q = W_K = W_V = identity, so Q = K = V = X
+  const Q = X.map(r => r.slice());
+  const K = X.map(r => r.slice());
+  const V = X.map(r => r.slice());
+  const scores = matMul(Q, transpose(K));
+  const scaled = scale(scores, 2); // sqrt(d_k) = sqrt(4) = 2
+  const attn = scaled.map(softmaxRow);
+  const output = matMul(attn, V);
+
+  renderReadonly('q-matrix', Q, 'warm');
+  renderReadonly('k-matrix', K, 'cool');
+  renderReadonly('v-matrix', V, 'green');
+  renderReadonly('scores-matrix', scores, 'amber');
+  renderReadonly('scaled-matrix', scaled, 'amber');
+  renderAttnHeatmap(attn);
+  renderReadonly('output-matrix', output, 'purple');
+}
+
+// Reset button
+document.getElementById('reset-attn').addEventListener('click', () => {
+  X = INITIAL_X.map(row => row.slice());
+  renderInputMatrix();
+  recompute();
+});
+
+// Initial render
+renderInputMatrix();
+recompute();
+
+// Pyodide status updater
+const pyStatus = document.getElementById('py-status');
+const statusObserver = new MutationObserver(() => {
+  if (pyStatus.classList.contains('ready')) {
+    pyStatus.textContent = 'Python ready · click Run';
+  }
+});
+statusObserver.observe(pyStatus, { attributes: true, attributeFilter: ['class'] });
+</script>
+{% endblock %}

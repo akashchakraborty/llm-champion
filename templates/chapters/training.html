@@ -1,0 +1,496 @@
+{% extends "base.html" %}
+{% block title %}Ch 07 — Training: Loss & Gradients | LLM Champion{% endblock %}
+
+{% block extra_head %}
+<style>
+.loss-sim {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  margin: 24px 0;
+}
+.loss-canvas-wrap {
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+  padding: 16px;
+  margin-top: 14px;
+}
+#loss-canvas { width: 100%; height: 280px; display: block; }
+
+.step-indicator {
+  display: flex; gap: 10px;
+  margin: 16px 0 10px;
+  align-items: center;
+}
+.step-btn {
+  padding: 8px 14px;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 12px;
+  background: var(--text);
+  color: var(--bg);
+  border: none;
+  border-radius: var(--radius-sm);
+  cursor: pointer;
+  transition: all 0.15s;
+}
+.step-btn.primary {
+  background: var(--accent); color: #fff;
+}
+.step-btn.primary:hover { background: #ff5a2f; }
+.step-btn:disabled { opacity: 0.4; cursor: not-allowed; }
+
+.epoch-readout {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: 10px; margin-top: 14px;
+}
+.epoch-stat {
+  padding: 10px 14px;
+  background: var(--bg-elev);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-sm);
+}
+.epoch-stat-label {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 9.5px;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+  margin-bottom: 3px;
+}
+.epoch-stat-val {
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 17px; font-weight: 600;
+  color: var(--text);
+}
+
+.ce-demo {
+  background: var(--bg-card);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 24px;
+  margin: 20px 0;
+}
+.ce-prob-row {
+  display: flex; align-items: center; gap: 10px;
+  margin: 8px 0;
+  font-family: 'JetBrains Mono', monospace;
+  font-size: 13px;
+}
+.ce-prob-bar {
+  flex: 1;
+  height: 28px;
+  background: var(--bg-elev);
+  border-radius: 4px;
+  overflow: hidden;
+  position: relative;
+}
+.ce-prob-fill {
+  height: 100%;
+  background: var(--accent);
+  transition: width 0.4s ease;
+  display: flex; align-items: center; padding-left: 10px;
+  color: #fff;
+  font-weight: 500;
+  font-size: 11.5px;
+  min-width: 50px;
+}
+.ce-prob-fill.target { background: var(--green); }
+.ce-word {
+  min-width: 80px;
+  font-weight: 500;
+  color: var(--text);
+}
+.ce-word.target {
+  color: var(--green);
+  font-weight: 600;
+}
+.ce-word.target::after {
+  content: ' ★';
+  color: var(--green);
+}
+</style>
+{% endblock %}
+
+{% block content %}
+<div class="page">
+
+  <div class="eyebrow">Chapter 07 — Part II: Training & sampling</div>
+  <h1>Training:<br><span style="color: var(--accent); font-style: italic; font-weight: 500;">Loss & Gradients</span></h1>
+  <p class="lede">Now we switch from forward pass to backward pass. How does a random-initialised transformer become GPT-4? The answer: compute the <strong>cross-entropy loss</strong>, take the <strong>gradient</strong> with respect to every parameter, and <strong>nudge</strong> each parameter in the direction that reduces loss. Repeat for trillions of tokens.</p>
+
+  <h2>1. The prediction objective</h2>
+  <p>LLMs are trained on one simple task: <strong>given the previous N tokens, predict the next one</strong>. That's it. No labels, no human feedback — just enormous amounts of text and next-token prediction.</p>
+
+  <div class="callout">
+    <strong>Self-supervised learning.</strong> Any piece of text is a "labelled example": the first N tokens are the input, the (N+1)<sup>th</sup> token is the label. That's why transformers can train on any text you can find — web pages, books, code, forum posts. No humans labelling.
+  </div>
+
+  <h2>2. Cross-entropy loss — the scoring function</h2>
+  <p>For each position, the model outputs a probability distribution over the vocabulary. The loss measures <em>how wrong</em> that distribution was, relative to the true next token.</p>
+
+  <div class="math">
+    <div class="math-label">Cross-entropy loss for one prediction</div>
+    L = −log(P<sub>model</sub>(target_token))
+    <div class="note">If the model assigned probability 0.8 to the correct token, loss = −log(0.8) ≈ 0.22. If it assigned 0.01, loss = −log(0.01) ≈ 4.6. Higher probability → lower loss.</div>
+  </div>
+
+  <h2>Interactive cross-entropy <span class="badge live">Live</span></h2>
+  <p>Below is a mini vocabulary with five possible next-word predictions. The correct answer is "mat". Adjust the logit slider for "mat" and watch how confident the model becomes — and how loss changes.</p>
+
+  <div class="ce-demo">
+    <p style="font-size: 13px; margin-bottom: 14px; color: var(--text-muted);">
+      Context: <code>"The cat sat on the"</code> &nbsp;→&nbsp; Target (correct next word): <span class="ce-word target">mat</span>
+    </p>
+
+    <div class="control-row">
+      <div class="control-label">Logit for "mat"</div>
+      <input type="range" id="mat-logit" min="-3" max="8" step="0.1" value="2.0">
+      <div class="control-value" id="mat-val">2.0</div>
+    </div>
+
+    <div id="ce-bars"></div>
+
+    <div class="epoch-readout">
+      <div class="epoch-stat">
+        <div class="epoch-stat-label">P(correct)</div>
+        <div class="epoch-stat-val" id="p-correct">0.34</div>
+      </div>
+      <div class="epoch-stat">
+        <div class="epoch-stat-label">Loss (nats)</div>
+        <div class="epoch-stat-val" id="loss-val">1.08</div>
+      </div>
+      <div class="epoch-stat">
+        <div class="epoch-stat-label">Perplexity</div>
+        <div class="epoch-stat-val" id="ppl-val">2.94</div>
+      </div>
+    </div>
+    <p style="font-size: 12.5px; margin-top: 14px; color: var(--text-muted);">
+      Notice how as you increase the logit for "mat", probability climbs toward 1 and loss drops toward 0. A fully confident correct prediction has loss = 0. A uniform guess over 5 options has loss = log(5) ≈ 1.61.
+    </p>
+  </div>
+
+  <h2>3. Stepping through training — the interactive loss curve <span class="badge live">Live</span></h2>
+  <p>Each click of <strong>Next step</strong> runs one training step on a tiny problem. Watch loss tick down as gradients flow and weights update. Try <strong>Play</strong> to auto-step through 50 iterations.</p>
+
+  <div class="loss-sim">
+    <div class="step-indicator">
+      <button id="step-btn" class="step-btn primary">Next step →</button>
+      <button id="play-btn" class="step-btn">▶ Play</button>
+      <button id="reset-btn" class="step-btn">↻ Reset</button>
+    </div>
+
+    <div class="loss-canvas-wrap">
+      <canvas id="loss-canvas" width="900" height="280"></canvas>
+    </div>
+
+    <div class="epoch-readout">
+      <div class="epoch-stat">
+        <div class="epoch-stat-label">Epoch</div>
+        <div class="epoch-stat-val" id="epoch-val">0</div>
+      </div>
+      <div class="epoch-stat">
+        <div class="epoch-stat-label">Train loss</div>
+        <div class="epoch-stat-val" id="train-loss">—</div>
+      </div>
+      <div class="epoch-stat">
+        <div class="epoch-stat-label">Learning rate</div>
+        <div class="epoch-stat-val" id="lr-val">0.1</div>
+      </div>
+      <div class="epoch-stat">
+        <div class="epoch-stat-label">Parameter w</div>
+        <div class="epoch-stat-val" id="w-val">3.0</div>
+      </div>
+    </div>
+    <p style="font-size: 12.5px; margin-top: 14px; color: var(--text-muted);">
+      Toy example: a single weight <code>w</code> minimising loss <code>L = (w − 1.2)²</code>. The true optimum is at w = 1.2. The gradient is <code>2(w − 1.2)</code>; we update <code>w ← w − lr · grad</code>.
+    </p>
+  </div>
+
+  <h2>4. Gradient descent — in one sentence</h2>
+  <div class="formula-centered">
+    θ ← θ − η · ∇L(θ)
+  </div>
+  <p>Each parameter θ gets nudged by a small step in the direction opposite to its gradient. The learning rate η controls the step size.</p>
+
+  <h2>5. Backpropagation — the chain rule at scale</h2>
+  <p>How do we compute ∇L? The chain rule. Loss is a composed function: <code>loss(softmax(logits(block_N(...block_1(embed(x))))))</code>. The gradient is just a product of derivatives, multiplied backwards through every operation.</p>
+
+  <div class="callout blue">
+    <strong>Autograd.</strong> You don't write backprop by hand. Frameworks like PyTorch record every operation during the forward pass, then reverse-traverse this graph to compute gradients automatically. You write <code>loss.backward()</code>, the gradients appear.
+  </div>
+
+  <h2>6. AdamW — the optimiser everyone uses</h2>
+  <p>Pure gradient descent is too noisy on large models. <strong>AdamW</strong> tracks two exponentially-weighted averages per parameter:</p>
+  <ul>
+    <li><strong>m</strong>: running average of gradients (momentum — smooths noisy steps)</li>
+    <li><strong>v</strong>: running average of <em>squared</em> gradients (scales the learning rate per-param)</li>
+  </ul>
+  <p>The <strong>W</strong> in AdamW is "weight decay" — a small pull toward zero to prevent weights from growing too large.</p>
+
+  <h2>7. Scaling laws</h2>
+  <p>In 2022, DeepMind's <strong>Chinchilla</strong> paper showed that compute-optimal training requires <strong>~20 tokens per parameter</strong>. That rule has shaped every frontier model since.</p>
+  <table>
+    <thead>
+      <tr><th>Model</th><th>Params</th><th>Training tokens</th><th>Ratio</th></tr>
+    </thead>
+    <tbody>
+      <tr><td>GPT-3</td><td>175 B</td><td>300 B</td><td>1.7</td></tr>
+      <tr><td>Chinchilla</td><td>70 B</td><td>1.4 T</td><td>20</td></tr>
+      <tr><td>Llama-2 70B</td><td>70 B</td><td>2 T</td><td>28</td></tr>
+      <tr><td>Llama-3 70B</td><td>70 B</td><td>15 T</td><td>214</td></tr>
+    </tbody>
+  </table>
+  <p>Modern models <strong>vastly over-train</strong> — Llama-3 uses 10× more tokens than Chinchilla-optimal, because inference is a bigger concern than training cost.</p>
+
+  <h2>Runnable: cross-entropy, gradients, and one step of AdamW <span class="badge">Live</span></h2>
+
+  <div class="pyodide-loading" id="py-status">Python runtime: not loaded yet</div>
+
+  <div class="code-block" data-runnable>
+    <div class="code-block-header">
+      <span class="lang">Python · NumPy</span>
+      <span class="actions">
+        <button class="code-btn" data-action="reset">Reset</button>
+        <button class="code-btn" data-action="copy">Copy</button>
+        <button class="code-btn primary" data-action="run">Run ▶</button>
+      </span>
+    </div>
+    <div class="code-editable" contenteditable="true" spellcheck="false">import numpy as np
+
+def softmax(x, axis=-1):
+    x = x - x.max(axis=axis, keepdims=True)
+    e = np.exp(x)
+    return e / e.sum(axis=axis, keepdims=True)
+
+def cross_entropy(logits, target_idx):
+    # logits: shape [vocab_size]; target_idx: integer
+    probs = softmax(logits)
+    return -np.log(probs[target_idx] + 1e-12), probs
+
+# Vocabulary: {mat, chair, floor, table, sofa}
+vocab = ['mat', 'chair', 'floor', 'table', 'sofa']
+target_idx = 0   # "mat"
+
+# Model's current logits (before softmax)
+logits = np.array([2.0, 1.5, 0.8, 0.5, 0.2])
+loss, probs = cross_entropy(logits, target_idx)
+
+print(f"Logits:       {logits}")
+print(f"Probabilities: {np.round(probs, 3)}")
+print(f"P('{vocab[target_idx]}') = {probs[target_idx]:.3f}")
+print(f"Loss           = {loss:.3f}")
+
+# The gradient of cross-entropy w.r.t. logits is beautifully simple:
+#   d(loss)/d(logit_i) = probs[i] - one_hot(target)[i]
+# Meaning: push the correct logit UP, and all wrong logits DOWN
+grad = probs.copy()
+grad[target_idx] -= 1
+print(f"\nGradient: {np.round(grad, 3)}")
+print("(negative for correct class → logit will increase)")
+
+# Simple SGD step
+lr = 0.5
+logits_new = logits - lr * grad
+loss_new, probs_new = cross_entropy(logits_new, target_idx)
+print(f"\nAfter one SGD step (lr={lr}):")
+print(f"  New logits: {np.round(logits_new, 3)}")
+print(f"  New probs:  {np.round(probs_new, 3)}")
+print(f"  New loss:   {loss_new:.3f}  (was {loss:.3f})")
+print(f"  Loss dropped by {loss - loss_new:.3f} ✓")
+
+# AdamW-style: maintain m and v running averages
+# (simplified — in practice you'd run this for many steps)
+beta1, beta2, eps, weight_decay = 0.9, 0.999, 1e-8, 0.01
+m = np.zeros_like(logits)
+v = np.zeros_like(logits)
+m = beta1 * m + (1 - beta1) * grad
+v = beta2 * v + (1 - beta2) * grad**2
+# Bias correction (important on first steps)
+m_hat = m / (1 - beta1)
+v_hat = v / (1 - beta2)
+# AdamW update (with weight decay)
+logits_adam = logits - lr * (m_hat / (np.sqrt(v_hat) + eps) + weight_decay * logits)
+print(f"\nAfter one AdamW step:")
+print(f"  New logits: {np.round(logits_adam, 3)}")</div>
+    <div class="code-output-label">Output</div>
+    <pre class="code-output"></pre>
+  </div>
+
+  <h2>Key takeaways</h2>
+  <ul>
+    <li>LLMs train on <strong>next-token prediction</strong> — self-supervised, no labels needed</li>
+    <li>The loss is <strong>cross-entropy</strong>: <code>−log P(correct token)</code></li>
+    <li>The gradient of cross-entropy w.r.t. logits is <strong>probs − one_hot(target)</strong></li>
+    <li>We use <strong>AdamW</strong>, which adapts the learning rate per-parameter</li>
+    <li>Chinchilla scaling: <strong>~20+ tokens per parameter</strong> for compute-optimal training</li>
+    <li>Modern models like Llama-3 <strong>over-train</strong> to make inference cheaper</li>
+  </ul>
+
+</div>
+{% endblock %}
+
+{% block extra_scripts %}
+<script>
+// ─── Cross-entropy demo ──────────────────────────────────────────
+const vocab = ['mat', 'chair', 'floor', 'table', 'sofa'];
+const otherLogits = [1.5, 0.8, 0.5, 0.2];   // logits for 4 distractors
+const targetIdx = 0;
+
+function softmax(logits) {
+  const m = Math.max(...logits);
+  const e = logits.map(v => Math.exp(v - m));
+  const s = e.reduce((a,b)=>a+b, 0);
+  return e.map(v => v/s);
+}
+
+function renderCE() {
+  const matLogit = parseFloat(document.getElementById('mat-logit').value);
+  document.getElementById('mat-val').textContent = matLogit.toFixed(1);
+  const logits = [matLogit, ...otherLogits];
+  const probs = softmax(logits);
+  const pCorrect = probs[targetIdx];
+  const loss = -Math.log(pCorrect + 1e-12);
+  const ppl = Math.exp(loss);
+
+  const container = document.getElementById('ce-bars');
+  container.innerHTML = '';
+  probs.forEach((p, i) => {
+    const row = document.createElement('div');
+    row.className = 'ce-prob-row';
+    row.innerHTML = `
+      <div class="ce-word ${i === targetIdx ? 'target' : ''}">${vocab[i]}</div>
+      <div class="ce-prob-bar">
+        <div class="ce-prob-fill ${i === targetIdx ? 'target' : ''}" style="width: ${(p*100).toFixed(1)}%">
+          ${(p*100).toFixed(1)}%
+        </div>
+      </div>
+    `;
+    container.appendChild(row);
+  });
+
+  document.getElementById('p-correct').textContent = pCorrect.toFixed(3);
+  document.getElementById('loss-val').textContent = loss.toFixed(3);
+  document.getElementById('ppl-val').textContent = ppl.toFixed(2);
+}
+
+document.getElementById('mat-logit').addEventListener('input', renderCE);
+renderCE();
+
+// ─── Training loss curve simulator ──────────────────────────────
+const LR = 0.1;
+const TRUE_W = 1.2;
+let w = 3.0;
+let epoch = 0;
+let history = [];
+let playing = false;
+let playInterval = null;
+
+const canvas = document.getElementById('loss-canvas');
+const ctx = canvas.getContext('2d');
+function resizeCanvas() {
+  canvas.width = canvas.offsetWidth * window.devicePixelRatio;
+  canvas.height = canvas.offsetHeight * window.devicePixelRatio;
+  ctx.scale(window.devicePixelRatio, window.devicePixelRatio);
+}
+resizeCanvas();
+window.addEventListener('resize', () => { resizeCanvas(); drawLoss(); });
+
+function lossFn(w) { return (w - TRUE_W) ** 2; }
+function gradFn(w) { return 2 * (w - TRUE_W); }
+
+function drawLoss() {
+  const W = canvas.offsetWidth;
+  const H = canvas.offsetHeight;
+  ctx.clearRect(0, 0, W, H);
+
+  // Grid
+  ctx.strokeStyle = 'rgba(0,0,0,0.06)';
+  ctx.lineWidth = 1;
+  for (let i = 1; i < 5; i++) {
+    const y = H * i / 5;
+    ctx.beginPath(); ctx.moveTo(30, y); ctx.lineTo(W - 10, y); ctx.stroke();
+  }
+
+  // Axis labels
+  ctx.fillStyle = 'rgba(0,0,0,0.5)';
+  ctx.font = '11px "JetBrains Mono", monospace';
+  ctx.fillText('loss', 6, 14);
+  ctx.fillText('epoch →', W - 60, H - 4);
+
+  if (history.length < 2) {
+    ctx.fillStyle = 'rgba(0,0,0,0.3)';
+    ctx.font = '13px "Nunito", sans-serif';
+    ctx.fillText('Click "Next step" to start training.', 40, H/2);
+    return;
+  }
+
+  const maxLoss = Math.max(...history.map(p => p.loss), 0.1);
+  const maxEpoch = Math.max(history.length - 1, 10);
+
+  // Line
+  ctx.strokeStyle = '#e84c1f';
+  ctx.lineWidth = 2.5;
+  ctx.beginPath();
+  history.forEach((pt, i) => {
+    const x = 30 + (W - 40) * (i / maxEpoch);
+    const y = H - 20 - (H - 40) * (pt.loss / maxLoss);
+    if (i === 0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+  });
+  ctx.stroke();
+
+  // Dots
+  ctx.fillStyle = '#e84c1f';
+  history.forEach((pt, i) => {
+    const x = 30 + (W - 40) * (i / maxEpoch);
+    const y = H - 20 - (H - 40) * (pt.loss / maxLoss);
+    ctx.beginPath();
+    ctx.arc(x, y, 3, 0, Math.PI * 2);
+    ctx.fill();
+  });
+}
+
+function step() {
+  const loss = lossFn(w);
+  const grad = gradFn(w);
+  epoch++;
+  history.push({ epoch, loss });
+  w = w - LR * grad;
+  document.getElementById('epoch-val').textContent = epoch;
+  document.getElementById('train-loss').textContent = loss.toFixed(4);
+  document.getElementById('w-val').textContent = w.toFixed(3);
+  document.getElementById('lr-val').textContent = LR;
+  drawLoss();
+  if (epoch >= 50) stopPlay();
+}
+
+function stopPlay() {
+  playing = false;
+  clearInterval(playInterval);
+  document.getElementById('play-btn').textContent = '▶ Play';
+}
+
+document.getElementById('step-btn').addEventListener('click', step);
+document.getElementById('play-btn').addEventListener('click', () => {
+  if (playing) { stopPlay(); return; }
+  playing = true;
+  document.getElementById('play-btn').textContent = '❚❚ Pause';
+  playInterval = setInterval(() => {
+    if (epoch >= 50) { stopPlay(); return; }
+    step();
+  }, 140);
+});
+document.getElementById('reset-btn').addEventListener('click', () => {
+  stopPlay();
+  w = 3.0; epoch = 0; history = [];
+  document.getElementById('epoch-val').textContent = 0;
+  document.getElementById('train-loss').textContent = '—';
+  document.getElementById('w-val').textContent = '3.0';
+  drawLoss();
+});
+
+drawLoss();
+</script>
+{% endblock %}
